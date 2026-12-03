@@ -83,9 +83,9 @@ npm run dev
 
 ## 6. 실행 결과 (스크린샷)
 
-> 아래 위치에 웹앱 실행 화면 스크린샷(`docs/screenshot.png`)을 업로드하면 README에서 바로 확인할 수 있습니다.
+> 아래는 실제 웹앱 실행 화면입니다.
 
-![Fit & Save 실행 화면](./docs/screenshot.png)
+![Fit & Save 실행 화면](./docs/screenshot.jpg)
 
 ---
 
