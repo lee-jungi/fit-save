@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 520" font-family="'Noto Sans KR', 'Malgun Gothic', sans-serif">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569" />
+    </marker>
+    <marker id="arrow-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#e11d48" />
+    </marker>
+  </defs>
+
+  <rect width="960" height="520" rx="18" fill="#f8fafc" stroke="#e2e8f0" stroke-width="2" />
+  <text x="480" y="38" text-anchor="middle" font-size="20" font-weight="800" fill="#0f172a">Fit &amp; Save 시스템 처리 흐름도 (Workflow)</text>
+
+  <!-- Step 1: User Input / Body Stats -->
+  <rect x="40" y="70" width="210" height="90" rx="12" fill="#eef2ff" stroke="#6366f1" stroke-width="2" />
+  <text x="145" y="98" text-anchor="middle" font-size="14" font-weight="700" fill="#312e81">1. 체성분 입력</text>
+  <text x="145" y="120" text-anchor="middle" font-size="12" fill="#4338ca">몸무게 · 골격근량 · 체지방</text>
+  <text x="145" y="140" text-anchor="middle" font-size="11" fill="#6366f1">(LBM / 기초·유지대사량 산출)</text>
+
+  <line x1="250" y1="115" x2="310" y2="115" stroke="#475569" stroke-width="2" marker-end="url(#arrow)" />
+
+  <!-- Step 2: 4 Goal Types -->
+  <rect x="315" y="70" width="240" height="90" rx="12" fill="#ecfdf5" stroke="#10b981" stroke-width="2" />
+  <text x="435" y="98" text-anchor="middle" font-size="14" font-weight="700" fill="#064e3b">2. 목표 열량·영양소 추천</text>
+  <text x="435" y="120" text-anchor="middle" font-size="12" fill="#047857">커팅 · 유지어트 · 린매스업 · 벌크업</text>
+  <text x="435" y="140" text-anchor="middle" font-size="11" fill="#059669">목표 칼로리 및 탄/단/지(g) 설정</text>
+
+  <line x1="555" y1="115" x2="615" y2="115" stroke="#475569" stroke-width="2" marker-end="url(#arrow)" />
+
+  <!-- Step 3: Main Dashboard -->
+  <rect x="620" y="70" width="300" height="90" rx="12" fill="#0f172a" stroke="#1e293b" stroke-width="2" />
+  <text x="770" y="98" text-anchor="middle" font-size="14" font-weight="700" fill="#ffffff">3. 통합 대시보드 시각화</text>
+  <text x="770" y="120" text-anchor="middle" font-size="12" fill="#cbd5e1">칼로리 진행률 바 (초과 시 색상 경고)</text>
+  <text x="770" y="140" text-anchor="middle" font-size="11" fill="#34d399">탄/단/지 원형 차트 · 식비 · 가성비 MVP</text>
+
+  <!-- Branch A: Meal Workflow -->
+  <rect x="40" y="215" width="420" height="150" rx="14" fill="#ffffff" stroke="#cbd5e1" stroke-width="2" />
+  <text x="250" y="242" text-anchor="middle" font-size="14" font-weight="800" fill="#0f172a">식단 입력 &amp; 가성비 분석 Workflow</text>
+
+  <rect x="60" y="260" width="165" height="82" rx="10" fill="#f0fdf4" stroke="#22c55e" stroke-width="1.5" />
+  <text x="142" y="284" text-anchor="middle" font-size="12" font-weight="700" fill="#166534">즐겨찾기 / 직접 입력</text>
+  <text x="142" y="304" text-anchor="middle" font-size="11" fill="#15803d">탄×4 + 단×4 + 지×9</text>
+  <text x="142" y="322" text-anchor="middle" font-size="11" fill="#15803d">실시간 칼로리 자동계산</text>
+
+  <line x1="225" y1="301" x2="262" y2="301" stroke="#475569" stroke-width="2" marker-end="url(#arrow)" />
+
+  <rect x="267" y="260" width="175" height="82" rx="10" fill="#eff6ff" stroke="#3b82f6" stroke-width="1.5" />
+  <text x="354" y="284" text-anchor="middle" font-size="12" font-weight="700" fill="#1e40af">가성비 단백질 지수</text>
+  <text x="354" y="304" text-anchor="middle" font-size="11" fill="#1d4ed8">1,000원당 단백질(g)</text>
+  <text x="354" y="322" text-anchor="middle" font-size="11" fill="#1d4ed8">S / A / B / C 등급 배지</text>
+
+  <!-- Branch B: Supplement Workflow -->
+  <rect x="500" y="215" width="420" height="150" rx="14" fill="#ffffff" stroke="#cbd5e1" stroke-width="2" />
+  <text x="710" y="242" text-anchor="middle" font-size="14" font-weight="800" fill="#0f172a">보충제 섭취 &amp; 안전 검증 Workflow</text>
+
+  <rect x="520" y="260" width="165" height="82" rx="10" fill="#f5f3ff" stroke="#8b5cf6" stroke-width="1.5" />
+  <text x="602" y="284" text-anchor="middle" font-size="12" font-weight="700" fill="#5b21b6">성분 추가 / 섭취 입력</text>
+  <text x="602" y="304" text-anchor="middle" font-size="11" fill="#6d28d9">라이브러리(1일 권장 자동)</text>
+  <text x="602" y="322" text-anchor="middle" font-size="11" fill="#6d28d9">? 초보자 효과 안내</text>
+
+  <line x1="685" y1="301" x2="722" y2="301" stroke="#e11d48" stroke-width="2" marker-end="url(#arrow-red)" />
+
+  <rect x="727" y="260" width="175" height="82" rx="10" fill="#fff1f2" stroke="#f43f5e" stroke-width="1.5" />
+  <text x="814" y="284" text-anchor="middle" font-size="12" font-weight="700" fill="#9f1239">안전 게이지 &amp; 경고</text>
+  <text x="814" y="304" text-anchor="middle" font-size="11" fill="#be123c">목표 대비 진행률 판별</text>
+  <text x="814" y="322" text-anchor="middle" font-size="11" font-weight="700" fill="#e11d48">카페인 &gt;400mg 경고 모달</text>
+
+  <!-- Arrows up to Main Dashboard & down to LocalStorage -->
+  <line x1="435" y1="215" x2="710" y2="164" stroke="#475569" stroke-width="2" marker-end="url(#arrow)" />
+  <line x1="770" y1="215" x2="770" y2="164" stroke="#475569" stroke-width="2" marker-end="url(#arrow)" />
+
+  <!-- Step 4: Persistence -->
+  <rect x="260" y="405" width="440" height="75" rx="12" fill="#f1f5f9" stroke="#64748b" stroke-width="2" />
+  <text x="480" y="434" text-anchor="middle" font-size="14" font-weight="700" fill="#1e293b">4. 브라우저 LocalStorage 실시간 자동 저장</text>
+  <text x="480" y="458" text-anchor="middle" font-size="12" fill="#475569">체성분 · 목표 설정 · 즐겨찾기 메뉴 · 식단 · 보충제 목록 및 섭취 기록 영속화</text>
+
+  <line x1="250" y1="365" x2="360" y2="403" stroke="#475569" stroke-width="1.8" marker-end="url(#arrow)" />
+  <line x1="710" y1="365" x2="600" y2="403" stroke="#475569" stroke-width="1.8" marker-end="url(#arrow)" />
+</svg>

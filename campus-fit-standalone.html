@@ -1,0 +1,3054 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Fit &amp; Save | 식단·영양·보충제 통합 대시보드</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+      body {
+        font-family: 'Noto Sans KR', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      }
+      .tabular-nums {
+        font-variant-numeric: tabular-nums;
+      }
+      input[type='number']::-webkit-inner-spin-button,
+      input[type='number']::-webkit-outer-spin-button {
+        -webkit-appearance: none;
+        margin: 0;
+      }
+      input[type='number'] {
+        -moz-appearance: textfield;
+      }
+      .custom-scrollbar::-webkit-scrollbar {
+        width: 6px;
+        height: 6px;
+      }
+      .custom-scrollbar::-webkit-scrollbar-track {
+        background: transparent;
+      }
+      .custom-scrollbar::-webkit-scrollbar-thumb {
+        background: #cbd5e1;
+        border-radius: 9999px;
+      }
+      .custom-scrollbar::-webkit-scrollbar-thumb:hover {
+        background: #94a3b8;
+      }
+    </style>
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  </head>
+  <body class="bg-slate-50 text-slate-900 antialiased">
+    <div id="root"></div>
+    <script type="text/babel">
+      const { useState, useEffect, useMemo } = React;
+
+// --- src/data/presets.js ---
+const DEFAULT_GOALS = {
+  calories: 2900,
+  carbs: 375,
+  protein: 168,
+  fat: 81,
+};
+
+const DEFAULT_BODY_STATS = {
+  weightKg: 80,
+  muscleKg: 40,
+  bodyFat: 14.5,
+  bodyFatUnit: 'kg', // 'kg' | '%'
+};
+
+/**
+ * 체성분(몸무게, 골격근량, 체지방) 기반 기초대사량·유지열량 및 4가지 목표 열량/영양소 추천
+ */
+function calculateGoalRecommendations(bodyStats) {
+  const weight = Math.max(35, Number(bodyStats?.weightKg) || 80);
+  const muscle = Math.max(10, Math.min(weight * 0.65, Number(bodyStats?.muscleKg) || 40));
+  const rawFat = Math.max(1, Number(bodyStats?.bodyFat) || 14.5);
+  const unit = bodyStats?.bodyFatUnit === '%' ? '%' : 'kg';
+
+  const bodyFatKg =
+    unit === '%'
+      ? Math.min(weight * 0.6, Math.max(2, weight * (rawFat / 100)))
+      : Math.min(weight * 0.6, Math.max(2, rawFat));
+  const bodyFatPct = Math.round((bodyFatKg / weight) * 1000) / 10;
+
+  // 제지방량(LBM) 및 골격근량 기반 Katch-McArdle 보정 기초대사량
+  const lbm = Math.max(25, weight - bodyFatKg);
+  const muscleRatio = muscle / weight;
+  // 골격근 비율이 평균(42%)보다 높으면 소폭 대사량 가산, 낮으면 소폭 보정
+  const muscleBonus = Math.round((muscleRatio - 0.42) * 350);
+  const bmr = Math.round(370 + 21.6 * lbm + muscleBonus);
+  // 대학생 캠퍼스 활동 + 주 3~4회 운동 기준 활동대사량 (1.48배)
+  const tdee = Math.round((bmr * 1.48) / 10) * 10;
+
+  const makeMacros = (targetCal, proteinPerKg, fatRatio) => {
+    const calories = Math.max(1200, Math.round(targetCal / 10) * 10);
+    // 골격근량이 높을수록 단백질 요구량 소폭 보강
+    const protein = Math.round(Math.max(weight * proteinPerKg, muscle * 3.8));
+    const fat = Math.round((calories * fatRatio) / 9);
+    const remainingKcal = Math.max(200, calories - protein * 4 - fat * 9);
+    const carbs = Math.round(remainingKcal / 4);
+    return { calories, carbs, protein, fat };
+  };
+
+  return {
+    weightKg: Math.round(weight * 10) / 10,
+    muscleKg: Math.round(muscle * 10) / 10,
+    bodyFatKg: Math.round(bodyFatKg * 10) / 10,
+    bodyFatPct,
+    lbm: Math.round(lbm * 10) / 10,
+    bmr,
+    tdee,
+    recommendations: [
+      {
+        id: 'cut',
+        name: '체지방 커팅',
+        desc: '유지열량 -450 kcal · 근손실 방어 고단백',
+        ...makeMacros(tdee - 450, 2.2, 0.24),
+      },
+      {
+        id: 'maintain',
+        name: '균형 유지어트',
+        desc: '유지열량 100% · 체성분·컨디션 유지',
+        ...makeMacros(tdee, 1.8, 0.26),
+      },
+      {
+        id: 'lean-mass',
+        name: '린매스업 (추천)',
+        desc: '유지열량 +220 kcal · 깔끔한 근성장',
+        ...makeMacros(tdee + 220, 2.1, 0.25),
+      },
+      {
+        id: 'bulk',
+        name: '벌크업',
+        desc: '유지열량 +450 kcal · 증량·고강도 훈련',
+        ...makeMacros(tdee + 450, 2.2, 0.26),
+      },
+    ],
+  };
+}
+
+const GOAL_PRESETS = [
+  {
+    id: 'lean-mass',
+    name: '린매스업 (추천)',
+    desc: '근성장 + 체지방 유지',
+    calories: 2500,
+    carbs: 300,
+    protein: 150,
+    fat: 70,
+  },
+  {
+    id: 'cut',
+    name: '체지방 커팅',
+    desc: '고단백 · 열량 적자',
+    calories: 1950,
+    carbs: 190,
+    protein: 155,
+    fat: 55,
+  },
+  {
+    id: 'bulk',
+    name: '벌크업',
+    desc: '학식+프로틴 고열량',
+    calories: 3000,
+    carbs: 390,
+    protein: 170,
+    fat: 85,
+  },
+  {
+    id: 'maintain',
+    name: '균형 유지어트',
+    desc: '시험기간 컨디션 관리',
+    calories: 2200,
+    carbs: 265,
+    protein: 130,
+    fat: 65,
+  },
+];
+
+const MEAL_CATEGORIES = ['전체', '내 메뉴', '학식', '편의점', '자취·보충', '카페'];
+
+const MEAL_TIMES = ['아침', '점심', '저녁', '간식'];
+
+const CAMPUS_MENU_PRESETS = [
+  {
+    id: 'menu-1',
+    name: '학식 제육덮밥',
+    category: '학식',
+    mealTime: '점심',
+    price: 5500,
+    calories: 780,
+    carbs: 95,
+    protein: 32,
+    fat: 26,
+  },
+  {
+    id: 'menu-2',
+    name: '학식 순두부찌개 백반',
+    category: '학식',
+    mealTime: '점심',
+    price: 5000,
+    calories: 560,
+    carbs: 68,
+    protein: 28,
+    fat: 18,
+  },
+  {
+    id: 'menu-3',
+    name: '학식 등심 돈까스 정식',
+    category: '학식',
+    mealTime: '점심',
+    price: 6000,
+    calories: 890,
+    carbs: 92,
+    protein: 29,
+    fat: 42,
+  },
+  {
+    id: 'menu-4',
+    name: '학식 닭가슴살 샐러드볼',
+    category: '학식',
+    mealTime: '저녁',
+    price: 5800,
+    calories: 410,
+    carbs: 36,
+    protein: 38,
+    fat: 12,
+  },
+  {
+    id: 'menu-5',
+    name: '편의점 닭가슴살 100g 팩',
+    category: '편의점',
+    mealTime: '간식',
+    price: 2200,
+    calories: 115,
+    carbs: 2,
+    protein: 24,
+    fat: 1.5,
+  },
+  {
+    id: 'menu-6',
+    name: '편의점 프로틴 드링크 (250ml)',
+    category: '편의점',
+    mealTime: '간식',
+    price: 2900,
+    calories: 150,
+    carbs: 8,
+    protein: 20,
+    fat: 3.5,
+  },
+  {
+    id: 'menu-7',
+    name: '구운란 2구 + 바나나 1개',
+    category: '편의점',
+    mealTime: '아침',
+    price: 3400,
+    calories: 240,
+    carbs: 27,
+    protein: 14,
+    fat: 8,
+  },
+  {
+    id: 'menu-8',
+    name: '참치마요 삼각김밥',
+    category: '편의점',
+    mealTime: '간식',
+    price: 1400,
+    calories: 210,
+    carbs: 36,
+    protein: 5,
+    fat: 5,
+  },
+  {
+    id: 'menu-9',
+    name: '유청 단백질 쉐이크 1스쿱',
+    category: '자취·보충',
+    mealTime: '간식',
+    price: 1200,
+    calories: 120,
+    carbs: 3,
+    protein: 24,
+    fat: 1.5,
+  },
+  {
+    id: 'menu-10',
+    name: '그릭요거트 150g + 그래놀라',
+    category: '자취·보충',
+    mealTime: '아침',
+    price: 3500,
+    calories: 230,
+    carbs: 24,
+    protein: 17,
+    fat: 6,
+  },
+  {
+    id: 'menu-11',
+    name: '아이스 아메리카노 (학내 카페)',
+    category: '카페',
+    mealTime: '간식',
+    price: 2000,
+    calories: 10,
+    carbs: 2,
+    protein: 0,
+    fat: 0,
+  },
+  {
+    id: 'menu-12',
+    name: '서브웨이 로스트치킨 15cm',
+    category: '학식',
+    mealTime: '저녁',
+    price: 7300,
+    calories: 340,
+    carbs: 41,
+    protein: 28,
+    fat: 6,
+  },
+];
+
+const SUPPLEMENTS_CONFIG = [
+  {
+    key: 'caffeine',
+    name: '카페인',
+    engName: 'Caffeine',
+    unit: 'mg',
+    target: 200,
+    maxSafe: 400,
+    isUpperLimitStrict: true,
+    step: 10,
+    effect: '중추신경을 각성시켜 집중력과 운동 수행 능력·근지구력을 높여줍니다. 늦은 오후 섭취 시 수면에 영향을 줄 수 있습니다.',
+    guide: '일일 권장 상한 400mg (초과 시 심계항진·수면장애 주의)',
+    presets: [
+      { label: '아메리카노', amount: 120 },
+      { label: '에너지드링크', amount: 150 },
+      { label: '부스터 1스쿱', amount: 200 },
+    ],
+  },
+  {
+    key: 'creatine',
+    name: '크레아틴',
+    engName: 'Creatine',
+    unit: 'g',
+    target: 5,
+    maxSafe: 8,
+    isUpperLimitStrict: false,
+    step: 0.5,
+    effect: '근육 내 에너지(ATP) 재합성을 도와 고중량 근력·폭발적인 힘과 근육량 증가에 가장 검증된 기본 보충제입니다.',
+    guide: '일일 목표 5g · 근력/수행능력 향상 (수분 섭취 필수)',
+    presets: [
+      { label: '반 스쿱 (+2.5g)', amount: 2.5 },
+      { label: '1스쿱 (+5g)', amount: 5 },
+    ],
+  },
+  {
+    key: 'betaAlanine',
+    name: '베타알라닌',
+    engName: 'Beta-Alanine',
+    unit: 'g',
+    target: 3.2,
+    maxSafe: 6.4,
+    isUpperLimitStrict: false,
+    step: 0.4,
+    effect: '근육 내 피로 물질(젖산) 축적을 늦춰 1~2회 더 밀어내는 고반복 근지구력을 높여줍니다. (피부 따끔거림은 일시적 정상 반응)',
+    guide: '일일 목표 3.2g · 근지구력 보조 (일시적 따끔거림 정상)',
+    presets: [
+      { label: '반 회분 (+1.6g)', amount: 1.6 },
+      { label: '권장량 (+3.2g)', amount: 3.2 },
+    ],
+  },
+  {
+    key: 'eaa',
+    name: 'EAA / 아미노산',
+    engName: 'EAA',
+    unit: 'g',
+    target: 10,
+    maxSafe: 20,
+    isUpperLimitStrict: false,
+    step: 1,
+    effect: '체내에서 합성되지 않는 9가지 필수 아미노산으로, 운동 중 근손실을 막고 운동 후 근육 단백질 합성을 빠르게 돕습니다.',
+    guide: '일일 목표 10g · 운동 중 근손실 방지 및 회복 보조',
+    presets: [
+      { label: '1스쿱 (+5g)', amount: 5 },
+      { label: '2스쿱 (+10g)', amount: 10 },
+    ],
+  },
+];
+
+/**
+ * 원클릭 추가용 보충제 성분 라이브러리 (성분별 1인 1일 권장 목표량 & 안전 상한선 자동 설정)
+ */
+const SUPPLEMENT_LIBRARY = [
+  {
+    key: 'taurine',
+    name: '타우린',
+    engName: 'Taurine',
+    unit: 'mg',
+    target: 1500,
+    maxSafe: 3000,
+    isUpperLimitStrict: false,
+    step: 250,
+    effect: '피로 회복과 간 기능·심혈관 컨디션 유지에 도움을 주며, 에너지음료나 운동 전후 활력 보충에 자주 쓰입니다.',
+    guide: '권장 1,000~2,000mg · 피로 회복 (일일 안전 상한 3,000mg)',
+    presets: [
+      { label: '자양강장 (+1000mg)', amount: 1000 },
+      { label: '캡슐 (+500mg)', amount: 500 },
+    ],
+  },
+  {
+    key: 'lib-arginine',
+    name: 'L-아르기닌',
+    unit: 'mg',
+    target: 3000,
+    maxSafe: 6000,
+    isUpperLimitStrict: false,
+    step: 500,
+    effect: '혈관을 넓혀 근육으로 가는 혈류량과 펌핑감을 높이고 운동 중 피로를 덜어줍니다. (운동 30분 전 추천)',
+    guide: '일일 권장 3,000mg · 혈류·펌핑 개선 (상한 참고 6,000mg)',
+    presets: [
+      { label: '1스쿱/포 (+3000mg)', amount: 3000 },
+      { label: '반 회분 (+1500mg)', amount: 1500 },
+    ],
+  },
+  {
+    key: 'lib-glutamine',
+    name: 'L-글루타민',
+    unit: 'g',
+    target: 5,
+    maxSafe: 15,
+    isUpperLimitStrict: false,
+    step: 1,
+    effect: '고강도 운동 후 손상된 근육 회복을 돕고, 면역력 유지와 장 건강(소화)을 지켜줍니다. (운동 후/취침 전)',
+    guide: '일일 권장 5g · 고강도 운동 후 회복·면역·장 건강 (상한 15g)',
+    presets: [
+      { label: '1스쿱 (+5g)', amount: 5 },
+      { label: '반 스쿱 (+2.5g)', amount: 2.5 },
+    ],
+  },
+  {
+    key: 'lib-theanine',
+    name: 'L-티아닌 (테아닌)',
+    unit: 'mg',
+    target: 200,
+    maxSafe: 400,
+    isUpperLimitStrict: false,
+    step: 50,
+    effect: '긴장을 완화해 집중력을 높여주며, 커피·카페인 섭취 시 오는 심장 두근거림이나 불안을 부드럽게 눌러줍니다.',
+    guide: '일일 권장 200mg · 시험기간 집중력·카페인 각성 완화 (상한 400mg)',
+    presets: [
+      { label: '1캡슐 (+200mg)', amount: 200 },
+      { label: '반 회분 (+100mg)', amount: 100 },
+    ],
+  },
+  {
+    key: 'lib-citrulline',
+    name: '시트룰린 말레이트',
+    unit: 'g',
+    target: 6,
+    maxSafe: 10,
+    isUpperLimitStrict: false,
+    step: 1,
+    effect: '아르기닌보다 체내 흡수율이 좋아 근육 펌핑감과 고반복 세트 지구력을 끌어올리는 데 효과적입니다.',
+    guide: '일일 권장 6g · 운동 전 혈류·근지구력 향상 (상한 10g)',
+    presets: [
+      { label: '1회분 (+6g)', amount: 6 },
+      { label: '반 스쿱 (+3g)', amount: 3 },
+    ],
+  },
+  {
+    key: 'lib-omega3',
+    name: '오메가-3 (EPA+DHA)',
+    unit: 'mg',
+    target: 1000,
+    maxSafe: 3000,
+    isUpperLimitStrict: false,
+    step: 500,
+    effect: '혈액 순환을 돕고 운동으로 쌓인 관절·근육 염증과 뻐근함을 완화해 주는 기본 건강 필수 영양제입니다.',
+    guide: '일일 권장 1,000mg · 혈행·염증 회복 케어 (식약처 상한 3,000mg)',
+    presets: [
+      { label: '1정 (+1000mg)', amount: 1000 },
+      { label: '소형 1정 (+500mg)', amount: 500 },
+    ],
+  },
+  {
+    key: 'lib-magnesium',
+    name: '마그네슘',
+    unit: 'mg',
+    target: 350,
+    maxSafe: 500,
+    isUpperLimitStrict: false,
+    step: 50,
+    effect: '근육 경련(쥐 남)과 눈 떨림을 예방하고 신경을 안정시켜 깊은 수면을 돕습니다. (저녁 식후·취침 전 추천)',
+    guide: '일일 권장 350mg · 근육 이완·경련 예방·숙면 (보충제 상한 500mg)',
+    presets: [
+      { label: '1정 (+200mg)', amount: 200 },
+      { label: '고함량 (+350mg)', amount: 350 },
+    ],
+  },
+  {
+    key: 'lib-zinc',
+    name: '아연 (Zinc)',
+    unit: 'mg',
+    target: 10,
+    maxSafe: 35,
+    isUpperLimitStrict: false,
+    step: 5,
+    effect: '면역세포 기능 유지, 단백질 합성 및 남성/성장 호르몬 대사에 꼭 필요한 미네랄입니다. (식후 섭취 권장)',
+    guide: '일일 권장 10mg · 정상 면역·단백질 합성 (성인 상한 35mg)',
+    presets: [
+      { label: '1정 (+10mg)', amount: 10 },
+      { label: '고함량 (+20mg)', amount: 20 },
+    ],
+  },
+  {
+    key: 'lib-vitamind',
+    name: '비타민 D3',
+    unit: 'IU',
+    target: 2000,
+    maxSafe: 4000,
+    isUpperLimitStrict: false,
+    step: 500,
+    effect: '햇빛을 적게 보는 실내 생활자에게 부족하기 쉬우며, 뼈 건강·근력·면역력·활력 유지에 도움을 줍니다.',
+    guide: '일일 권장 2,000IU · 뼈 건강·실내 생활 대학생 필수 (상한 4,000IU)',
+    presets: [
+      { label: '1정 (+2000IU)', amount: 2000 },
+      { label: '1000IU (+1000IU)', amount: 1000 },
+    ],
+  },
+  {
+    key: 'lib-bcaa',
+    name: 'BCAA',
+    unit: 'g',
+    target: 5,
+    maxSafe: 15,
+    isUpperLimitStrict: false,
+    step: 1,
+    effect: '근육 에너지로 바로 쓰이는 3가지 필수 아미노산으로, 공복 유산소나 긴 운동 중 근손실과 피로를 줄여줍니다.',
+    guide: '일일 권장 5g · 공복·운동 중 근피로 완화 (상한 15g)',
+    presets: [
+      { label: '1스쿱 (+5g)', amount: 5 },
+      { label: '2스쿱 (+10g)', amount: 10 },
+    ],
+  },
+  {
+    key: 'lib-vitaminc',
+    name: '비타민 C',
+    unit: 'mg',
+    target: 1000,
+    maxSafe: 2000,
+    isUpperLimitStrict: false,
+    step: 500,
+    effect: '운동과 스트레스로 생기는 활성산소를 제거하는 항산화 작용과 피로 회복, 철분 흡수에 도움을 줍니다.',
+    guide: '일일 권장 1,000mg · 항산화·피로 회복 (성인 상한 2,000mg)',
+    presets: [
+      { label: '1정 (+1000mg)', amount: 1000 },
+      { label: '반 정 (+500mg)', amount: 500 },
+    ],
+  },
+];
+
+/**
+ * 1,000원당 단백질(g) 계산 및 가성비 등급(S, A, B, C) 산출
+ */
+function calculateProteinValue(proteinGrams, priceWon) {
+  const protein = Number(proteinGrams) || 0;
+  const price = Number(priceWon) || 0;
+
+  if (price <= 0) {
+    return {
+      per1000Won: 0,
+      grade: '-',
+      label: '가격 미입력',
+      badgeClass: 'bg-slate-100 text-slate-600 border-slate-200',
+      ringClass: 'text-slate-500',
+      description: '가격을 입력하면 1,000원당 단백질 가성비 등급이 계산됩니다.',
+    };
+  }
+
+  const per1000Won = (protein / price) * 1000;
+
+  if (per1000Won >= 8.0) {
+    return {
+      per1000Won,
+      grade: 'S',
+      label: '초고효율 가성비',
+      badgeClass: 'bg-emerald-100 text-emerald-800 border-emerald-300',
+      ringClass: 'text-emerald-600',
+      description: '1,000원당 단백질 8.0g 이상 · 최고의 단백질 가성비!',
+    };
+  }
+  if (per1000Won >= 5.5) {
+    return {
+      per1000Won,
+      grade: 'A',
+      label: '우수한 가성비',
+      badgeClass: 'bg-sky-100 text-sky-800 border-sky-300',
+      ringClass: 'text-sky-600',
+      description: '1,000원당 단백질 5.5~7.9g · 합리적인 식단 선택',
+    };
+  }
+  if (per1000Won >= 3.0) {
+    return {
+      per1000Won,
+      grade: 'B',
+      label: '무난한 밸런스',
+      badgeClass: 'bg-amber-100 text-amber-800 border-amber-300',
+      ringClass: 'text-amber-600',
+      description: '1,000원당 단백질 3.0~5.4g · 일반 식사 평균 수준',
+    };
+  }
+  return {
+    per1000Won,
+    grade: 'C',
+    label: '단백질 효율 낮음',
+    badgeClass: 'bg-rose-100 text-rose-800 border-rose-300',
+    ringClass: 'text-rose-600',
+    description: '1,000원당 단백질 3.0g 미만 · 탄수/지방 비중이 높음',
+  };
+}
+
+const INITIAL_MEALS = [
+  {
+    id: 'init-meal-1',
+    name: '구운란 2구 + 바나나 1개',
+    mealTime: '아침',
+    price: 3400,
+    calories: 240,
+    carbs: 27,
+    protein: 14,
+    fat: 8,
+    addedAt: '08:40',
+  },
+  {
+    id: 'init-meal-2',
+    name: '학식 제육덮밥',
+    mealTime: '점심',
+    price: 5500,
+    calories: 780,
+    carbs: 95,
+    protein: 32,
+    fat: 26,
+    addedAt: '12:25',
+  },
+  {
+    id: 'init-meal-3',
+    name: '유청 단백질 쉐이크 1스쿱',
+    mealTime: '간식',
+    price: 1200,
+    calories: 120,
+    carbs: 3,
+    protein: 24,
+    fat: 1.5,
+    addedAt: '16:10',
+  },
+];
+
+const INITIAL_SUPPLEMENT_LOGS = [
+  {
+    id: 'init-supp-1',
+    key: 'caffeine',
+    name: '카페인',
+    label: '아이스 아메리카노',
+    amount: 120,
+    unit: 'mg',
+    addedAt: '09:15',
+  },
+  {
+    id: 'init-supp-2',
+    key: 'creatine',
+    name: '크레아틴',
+    label: '1스쿱',
+    amount: 5,
+    unit: 'g',
+    addedAt: '16:15',
+  },
+];
+
+// --- src/components/Icons.jsx ---
+function FlameIcon({ className = 'w-5 h-5' }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z" />
+    </svg>
+  );
+}
+
+function SlidersIcon({ className = 'w-4 h-4' }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <line x1="4" y1="21" x2="4" y2="14" />
+      <line x1="4" y1="10" x2="4" y2="3" />
+      <line x1="12" y1="21" x2="12" y2="12" />
+      <line x1="12" y1="8" x2="12" y2="3" />
+      <line x1="20" y1="21" x2="20" y2="16" />
+      <line x1="20" y1="12" x2="20" y2="3" />
+      <line x1="1" y1="14" x2="7" y2="14" />
+      <line x1="9" y1="8" x2="15" y2="8" />
+      <line x1="17" y1="16" x2="23" y2="16" />
+    </svg>
+  );
+}
+
+function SearchIcon({ className = 'w-4 h-4' }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <circle cx="11" cy="11" r="8" />
+      <path d="m21 21-4.3-4.3" />
+    </svg>
+  );
+}
+
+function PlusIcon({ className = 'w-4 h-4' }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M5 12h14" />
+      <path d="M12 5v14" />
+    </svg>
+  );
+}
+
+function MinusIcon({ className = 'w-4 h-4' }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M5 12h14" />
+    </svg>
+  );
+}
+
+function TrashIcon({ className = 'w-4 h-4' }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M3 6h18" />
+      <path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6" />
+      <path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2" />
+    </svg>
+  );
+}
+
+function PillIcon({ className = 'w-5 h-5' }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="m10.5 20.5 10-10a4.95 4.95 0 1 0-7-7l-10 10a4.95 4.95 0 1 0 7 7Z" />
+      <path d="m8.5 8.5 7 7" />
+    </svg>
+  );
+}
+
+function AlertTriangleIcon({ className = 'w-6 h-6' }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z" />
+      <path d="M12 9v4" />
+      <path d="M12 17h.01" />
+    </svg>
+  );
+}
+
+function InfoIcon({ className = 'w-4 h-4' }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <circle cx="12" cy="12" r="10" />
+      <path d="M12 16v-4" />
+      <path d="M12 8h.01" />
+    </svg>
+  );
+}
+
+function HelpCircleIcon({ className = 'w-4 h-4' }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+      <circle cx="12" cy="12" r="10" />
+      <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" />
+      <path d="M12 17h.01" />
+    </svg>
+  );
+}
+
+function XIcon({ className = 'w-5 h-5' }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M18 6 6 18" />
+      <path d="m6 6 12 12" />
+    </svg>
+  );
+}
+
+function TrophyIcon({ className = 'w-5 h-5' }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6" />
+      <path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18" />
+      <path d="M4 22h16" />
+      <path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22" />
+      <path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22" />
+      <path d="M18 2H6v7a6 6 0 0 0 12 0V2Z" />
+    </svg>
+  );
+}
+
+function RotateCcwIcon({ className = 'w-4 h-4' }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+      <path d="M3 3v5h5" />
+    </svg>
+  );
+}
+
+function UtensilsIcon({ className = 'w-5 h-5' }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2" />
+      <path d="M7 2v20" />
+      <path d="M21 15V2v0a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3Zm0 0v7" />
+    </svg>
+  );
+}
+
+// --- src/components/GoalSettingsModal.jsx ---
+function GoalSettingsModal({ isOpen, onClose, goals, bodyStats, onSave }) {
+  const [form, setForm] = useState(goals);
+
+  useEffect(() => {
+    if (isOpen) {
+      setForm(goals);
+    }
+  }, [isOpen, goals]);
+
+  if (!isOpen) return null;
+
+  const { recommendations } = calculateGoalRecommendations(bodyStats);
+
+  const macroEstimatedKcal =
+    Math.round(Number(form.carbs || 0) * 4 + Number(form.protein || 0) * 4 + Number(form.fat || 0) * 9);
+
+  const handlePreset = (preset) => {
+    setForm((prev) => ({
+      ...prev,
+      calories: preset.calories,
+      carbs: preset.carbs,
+      protein: preset.protein,
+      fat: preset.fat,
+    }));
+  };
+
+  const handleSubmit = (e) => {
+    e.preventDefault();
+    onSave({
+      calories: Math.max(800, Number(form.calories) || 2500),
+      carbs: Math.max(0, Number(form.carbs) || 0),
+      protein: Math.max(0, Number(form.protein) || 0),
+      fat: Math.max(0, Number(form.fat) || 0),
+    });
+    onClose();
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-sm p-4">
+      <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden animate-in">
+        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100 bg-slate-50/70">
+          <div className="flex items-center gap-2.5">
+            <div className="p-2 rounded-xl bg-indigo-100 text-indigo-600">
+              <SlidersIcon className="w-5 h-5" />
+            </div>
+            <div>
+              <h2 className="text-lg font-bold text-slate-900">하루 목표 열량 및 영양소 설정</h2>
+              <p className="text-xs text-slate-500">나에게 맞는 캠퍼스 식단 목표치를 설정하세요</p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 transition-colors"
+            aria-label="닫기"
+          >
+            <XIcon className="w-5 h-5" />
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="p-6 space-y-5">
+          <div>
+            <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-2.5">
+              체성분 기반 4가지 맞춤 프리셋
+            </p>
+            <div className="grid grid-cols-2 gap-2">
+              {recommendations.map((preset) => (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => handlePreset(preset)}
+                  className="text-left p-3 rounded-xl border border-slate-200 hover:border-indigo-400 hover:bg-indigo-50/50 transition-all group"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-sm font-bold text-slate-800 group-hover:text-indigo-700">
+                      {preset.name}
+                    </span>
+                    <span className="text-xs font-semibold text-indigo-600 tabular-nums">
+                      {preset.calories.toLocaleString()} kcal
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-500 mt-0.5">{preset.desc}</p>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-4">
+            <div className="col-span-2">
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                목표 칼로리 (kcal)
+              </label>
+              <input
+                type="number"
+                min="800"
+                max="6000"
+                step="50"
+                value={form.calories}
+                onChange={(e) => setForm({ ...form, calories: e.target.value })}
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold tabular-nums focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500"
+                required
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-sky-700 mb-1.5">
+                목표 탄수화물 (g)
+              </label>
+              <input
+                type="number"
+                min="0"
+                max="1000"
+                value={form.carbs}
+                onChange={(e) => setForm({ ...form, carbs: e.target.value })}
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold tabular-nums focus:outline-none focus:ring-2 focus:ring-sky-500 focus:border-sky-500"
+                required
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-emerald-700 mb-1.5">
+                목표 단백질 (g)
+              </label>
+              <input
+                type="number"
+                min="0"
+                max="500"
+                value={form.protein}
+                onChange={(e) => setForm({ ...form, protein: e.target.value })}
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold tabular-nums focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500"
+                required
+              />
+            </div>
+
+            <div className="col-span-2 sm:col-span-1">
+              <label className="block text-xs font-semibold text-amber-700 mb-1.5">
+                목표 지방 (g)
+              </label>
+              <input
+                type="number"
+                min="0"
+                max="300"
+                value={form.fat}
+                onChange={(e) => setForm({ ...form, fat: e.target.value })}
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold tabular-nums focus:outline-none focus:ring-2 focus:ring-amber-500 focus:border-amber-500"
+                required
+              />
+            </div>
+
+            <div className="col-span-2 sm:col-span-1 flex items-end">
+              <div className="w-full p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600">
+                <div className="font-medium">탄·단·지 환산 열량</div>
+                <div className="font-bold text-slate-800 text-sm tabular-nums mt-0.5">
+                  {macroEstimatedKcal.toLocaleString()} kcal
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-100">
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-4 py-2.5 rounded-xl text-sm font-semibold text-slate-600 hover:bg-slate-100 transition-colors"
+            >
+              취소
+            </button>
+            <button
+              type="submit"
+              className="px-5 py-2.5 rounded-xl text-sm font-bold text-white bg-indigo-600 hover:bg-indigo-700 shadow-sm shadow-indigo-200 transition-colors"
+            >
+              목표 저장하기
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
+
+// --- src/components/DashboardHeader.jsx ---
+function MacroRing({ label, current, target, colorHex, trackClass, badgeClass, unit = 'g' }) {
+  const safeTarget = Math.max(1, target);
+  const rawPct = (current / safeTarget) * 100;
+  const clampedPct = Math.min(100, Math.max(0, rawPct));
+  const isOver = current > target;
+
+  const radius = 30;
+  const circumference = 2 * Math.PI * radius;
+  const strokeDashoffset = circumference - (clampedPct / 100) * circumference;
+
+  const ringStroke = isOver ? '#e11d48' : colorHex;
+  const diff = Math.round((target - current) * 10) / 10;
+
+  return (
+    <div className="flex flex-col justify-between p-4 rounded-2xl bg-slate-50/90 border border-slate-200/80 hover:border-slate-300 transition-colors">
+      <div className="flex items-center justify-between gap-3">
+        <div className="relative w-[72px] h-[72px] shrink-0 flex items-center justify-center">
+          <svg className="w-[72px] h-[72px] -rotate-90" viewBox="0 0 76 76">
+            <circle
+              cx="38"
+              cy="38"
+              r={radius}
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="7"
+              className="text-slate-200"
+            />
+            <circle
+              cx="38"
+              cy="38"
+              r={radius}
+              fill="none"
+              stroke={ringStroke}
+              strokeWidth="7"
+              strokeLinecap="round"
+              strokeDasharray={circumference}
+              strokeDashoffset={strokeDashoffset}
+              className="transition-all duration-500 ease-out"
+            />
+          </svg>
+          <div className="absolute inset-0 flex flex-col items-center justify-center">
+            <span className={`text-xs font-extrabold tabular-nums ${isOver ? 'text-rose-600' : 'text-slate-800'}`}>
+              {Math.round(rawPct)}%
+            </span>
+          </div>
+        </div>
+
+        <div className="flex-1 min-w-0">
+          <div className="flex items-center justify-between mb-1">
+            <span className={`text-xs font-bold px-2 py-0.5 rounded-full ${badgeClass}`}>
+              {label}
+            </span>
+            {isOver && (
+              <span className="text-[11px] font-bold text-rose-600">초과</span>
+            )}
+          </div>
+          <div className="text-lg font-extrabold text-slate-900 tabular-nums leading-tight">
+            {Math.round(current * 10) / 10}
+            <span className="text-xs font-medium text-slate-500 ml-0.5">
+              / {target}{unit}
+            </span>
+          </div>
+          <div className="text-[11px] text-slate-500 mt-1 tabular-nums">
+            {diff >= 0 ? `남은 목표 ${diff}${unit}` : `${Math.abs(diff)}${unit} 초과`}
+          </div>
+        </div>
+      </div>
+
+      {/* Horizontal mini bar */}
+      <div className="mt-3 w-full h-1.5 bg-slate-200 rounded-full overflow-hidden">
+        <div
+          className={`h-full rounded-full transition-all duration-500 ${isOver ? 'bg-rose-500' : trackClass}`}
+          style={{ width: `${Math.min(100, rawPct)}%` }}
+        />
+      </div>
+    </div>
+  );
+}
+
+function DashboardHeader({
+  goals,
+  bodyStats,
+  activeGoalType,
+  totals,
+  onChangeBodyStats,
+  onApplyRecommendation,
+  onOpenGoalModal,
+  onResetSample,
+  onClearAll,
+}) {
+  const bodyCalc = calculateGoalRecommendations(bodyStats);
+
+  const handleBodyStatInput = (field, raw) => {
+    const cleaned = raw.replace(/[^0-9.]/g, '');
+    const parts = cleaned.split('.');
+    const valid = parts.length > 2 ? `${parts[0]}.${parts.slice(1).join('')}` : cleaned;
+    onChangeBodyStats({ ...bodyStats, [field]: valid });
+  };
+  const totalCalories = totals.calories;
+  const goalPct = goals.calories > 0 ? (totalCalories / goals.calories) * 100 : 0;
+  const remainingCalories = goals.calories - totalCalories;
+
+  const isExceeded = remainingCalories < 0 || goalPct > 100;
+  const isNearLimit = !isExceeded && goalPct >= 85;
+
+  const barColorClass = isExceeded
+    ? 'bg-gradient-to-r from-rose-500 to-red-600'
+    : isNearLimit
+    ? 'bg-gradient-to-r from-amber-400 to-orange-500'
+    : 'bg-gradient-to-r from-emerald-500 to-teal-500';
+
+  const statusBadge = isExceeded
+    ? { text: '목표 초과 주의', cls: 'bg-rose-100 text-rose-700 border-rose-200' }
+    : isNearLimit
+    ? { text: '목표 임박', cls: 'bg-amber-100 text-amber-800 border-amber-200' }
+    : { text: '안정적 진행 중', cls: 'bg-emerald-100 text-emerald-700 border-emerald-200' };
+
+  const avgProteinValue = calculateProteinValue(totals.protein, totals.price);
+
+  const todayLabel = new Date().toLocaleDateString('ko-KR', {
+    month: 'long',
+    day: 'numeric',
+    weekday: 'short',
+  });
+
+  return (
+    <header className="space-y-4">
+      {/* Top Navbar */}
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 bg-white rounded-2xl px-5 py-4 border border-slate-200/80 shadow-sm">
+        <div className="flex items-center gap-3">
+          <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-indigo-600 to-emerald-500 flex items-center justify-center text-white shadow-md shadow-indigo-100 shrink-0">
+            <FlameIcon className="w-6 h-6" />
+          </div>
+          <div>
+            <div className="flex items-center gap-2 flex-wrap">
+              <h1 className="text-xl font-extrabold tracking-tight text-slate-900">
+                Fit &amp; Save
+              </h1>
+              <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200">
+                식단·영양 통합 대시보드
+              </span>
+            </div>
+            <p className="text-xs text-slate-500 mt-0.5">
+              {todayLabel} · 학식 가성비·영양소·보충제 관리까지 한 번에
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2 flex-wrap">
+          <button
+            type="button"
+            onClick={onOpenGoalModal}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-indigo-600 text-white hover:bg-indigo-700 shadow-sm transition-colors"
+          >
+            <SlidersIcon className="w-3.5 h-3.5" />
+            목표 설정 ({goals.calories.toLocaleString()} kcal)
+          </button>
+          <button
+            type="button"
+            onClick={onResetSample}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200 transition-colors"
+            title="기본 예시 데이터로 되돌리기"
+          >
+            <RotateCcwIcon className="w-3.5 h-3.5" />
+            예시 데이터
+          </button>
+          <button
+            type="button"
+            onClick={onClearAll}
+            className="px-3 py-2 rounded-xl text-xs font-semibold text-slate-500 hover:text-rose-600 hover:bg-rose-50 transition-colors"
+          >
+            오늘 비우기
+          </button>
+        </div>
+      </div>
+
+      {/* Main Dashboard Hero Card */}
+      <section className="bg-white rounded-2xl p-5 sm:p-6 border border-slate-200/80 shadow-sm space-y-5">
+        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+          {/* Left: Calorie Progress */}
+          <div className="flex-1 space-y-3">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div className="flex items-center gap-2">
+                <span className="text-sm font-bold text-slate-700">오늘 목표 열량 달성도</span>
+                <span className={`text-xs font-bold px-2.5 py-0.5 rounded-full border ${statusBadge.cls}`}>
+                  {statusBadge.text}
+                </span>
+              </div>
+              <div className="text-xs font-semibold text-slate-500 tabular-nums">
+                달성률 <span className={`text-sm font-extrabold ${isExceeded ? 'text-rose-600' : 'text-slate-900'}`}>{Math.round(goalPct)}%</span>
+              </div>
+            </div>
+
+            <div className="flex items-baseline justify-between gap-3 flex-wrap">
+              <div className="flex items-baseline gap-2">
+                <span className={`text-3xl sm:text-4xl font-extrabold tracking-tight tabular-nums ${isExceeded ? 'text-rose-600' : 'text-slate-900'}`}>
+                  {totalCalories.toLocaleString()}
+                </span>
+                <span className="text-base font-semibold text-slate-400 tabular-nums">
+                  / {goals.calories.toLocaleString()} kcal
+                </span>
+              </div>
+              <div className="text-sm font-bold tabular-nums">
+                {remainingCalories >= 0 ? (
+                  <span className="text-emerald-600">
+                    남은 칼로리 {remainingCalories.toLocaleString()} kcal
+                  </span>
+                ) : (
+                  <span className="text-rose-600">
+                    목표 대비 {Math.abs(remainingCalories).toLocaleString()} kcal 초과!
+                  </span>
+                )}
+              </div>
+            </div>
+
+            {/* Main Calorie Progress Bar */}
+            <div className="relative w-full h-4 bg-slate-100 rounded-full overflow-hidden border border-slate-200/60">
+              <div
+                className={`h-full rounded-full transition-all duration-500 ease-out ${barColorClass}`}
+                style={{ width: `${Math.min(100, Math.max(0, goalPct))}%` }}
+              />
+            </div>
+          </div>
+
+          {/* Right: Fit & Save Quick KPIs */}
+          <div className="grid grid-cols-2 lg:w-72 gap-3 shrink-0">
+            <div className="p-3.5 rounded-2xl bg-gradient-to-br from-slate-900 to-slate-800 text-white">
+              <div className="text-[11px] font-medium text-slate-300">오늘 총 식비</div>
+              <div className="text-xl font-extrabold tabular-nums mt-1">
+                ₩{totals.price.toLocaleString()}
+              </div>
+              <div className="text-[11px] text-slate-400 mt-1 tabular-nums">
+                등록 메뉴 {totals.count}건
+              </div>
+            </div>
+
+            <div className="p-3.5 rounded-2xl bg-emerald-50/80 border border-emerald-200">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-bold text-emerald-800">평균 단백질 가성비</span>
+                <TrophyIcon className="w-3.5 h-3.5 text-emerald-600" />
+              </div>
+              <div className="flex items-center gap-1.5 mt-1">
+                <span className="text-xl font-extrabold text-slate-900 tabular-nums">
+                  {totals.price > 0 ? `${avgProteinValue.per1000Won.toFixed(1)}g` : '-'}
+                </span>
+                {totals.price > 0 && (
+                  <span className={`text-[11px] font-extrabold px-1.5 py-0.5 rounded border ${avgProteinValue.badgeClass}`}>
+                    {avgProteinValue.grade}
+                  </span>
+                )}
+              </div>
+              <div className="text-[11px] text-emerald-700 mt-1">1,000원당 단백질</div>
+            </div>
+          </div>
+        </div>
+
+        {/* 3 Major Nutrients Section */}
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5 pt-2 border-t border-slate-100">
+          <MacroRing
+            label="탄수화물"
+            current={totals.carbs}
+            target={goals.carbs}
+            colorHex="#0ea5e9"
+            trackClass="bg-sky-500"
+            badgeClass="bg-sky-100 text-sky-800"
+          />
+          <MacroRing
+            label="단백질"
+            current={totals.protein}
+            target={goals.protein}
+            colorHex="#10b981"
+            trackClass="bg-emerald-500"
+            badgeClass="bg-emerald-100 text-emerald-800"
+          />
+          <MacroRing
+            label="지방"
+            current={totals.fat}
+            target={goals.fat}
+            colorHex="#f59e0b"
+            trackClass="bg-amber-500"
+            badgeClass="bg-amber-100 text-amber-800"
+          />
+        </div>
+
+        {/* Body Composition & 4 Goal Recommendations */}
+        <div className="pt-4 border-t border-slate-100 space-y-3">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            <div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="text-sm font-extrabold text-slate-900">
+                  내 체성분 기반 목표 열량 계산
+                </span>
+                <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 tabular-nums">
+                  기초대사량 {bodyCalc.bmr.toLocaleString()} kcal · 유지열량 {bodyCalc.tdee.toLocaleString()} kcal
+                </span>
+              </div>
+              <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
+                몸무게·골격근량·체지방을 입력하면 제지방량({bodyCalc.lbm}kg) 기준으로 4가지 유형별 목표를 자동 추천합니다
+              </p>
+            </div>
+
+            {/* Body Stat Inputs (Direct Keyboard Numeric Entry) */}
+            <div className="grid grid-cols-3 gap-2 sm:flex sm:items-center">
+              <label className="flex flex-col bg-slate-50 border border-slate-200 focus-within:border-indigo-400 focus-within:bg-white rounded-xl px-3 py-1.5 transition-colors">
+                <span className="text-[10px] font-bold text-slate-500">몸무게 (kg)</span>
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  value={bodyStats.weightKg}
+                  onChange={(e) => handleBodyStatInput('weightKg', e.target.value)}
+                  placeholder="80"
+                  className="w-full sm:w-20 bg-transparent text-sm font-extrabold text-slate-900 tabular-nums focus:outline-none"
+                />
+              </label>
+
+              <label className="flex flex-col bg-slate-50 border border-slate-200 focus-within:border-indigo-400 focus-within:bg-white rounded-xl px-3 py-1.5 transition-colors">
+                <span className="text-[10px] font-bold text-slate-500">골격근량 (kg)</span>
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  value={bodyStats.muscleKg}
+                  onChange={(e) => handleBodyStatInput('muscleKg', e.target.value)}
+                  placeholder="40"
+                  className="w-full sm:w-20 bg-transparent text-sm font-extrabold text-slate-900 tabular-nums focus:outline-none"
+                />
+              </label>
+
+              <div className="flex flex-col bg-slate-50 border border-slate-200 focus-within:border-indigo-400 focus-within:bg-white rounded-xl px-3 py-1.5 transition-colors">
+                <div className="flex items-center justify-between gap-1">
+                  <span className="text-[10px] font-bold text-slate-500">체지방</span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onChangeBodyStats({
+                        ...bodyStats,
+                        bodyFatUnit: bodyStats.bodyFatUnit === '%' ? 'kg' : '%',
+                        bodyFat:
+                          bodyStats.bodyFatUnit === '%'
+                            ? bodyCalc.bodyFatKg
+                            : bodyCalc.bodyFatPct,
+                      })
+                    }
+                    className="text-[10px] font-extrabold px-1.5 py-0.2 rounded bg-indigo-100 text-indigo-700 hover:bg-indigo-200"
+                    title="단위 전환 (kg / %)"
+                  >
+                    {bodyStats.bodyFatUnit === '%' ? '%' : 'kg'} ⇄
+                  </button>
+                </div>
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  value={bodyStats.bodyFat}
+                  onChange={(e) => handleBodyStatInput('bodyFat', e.target.value)}
+                  placeholder="14.5"
+                  className="w-full sm:w-20 bg-transparent text-sm font-extrabold text-slate-900 tabular-nums focus:outline-none"
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* 4 Goal Type Recommendation Cards */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+            {bodyCalc.recommendations.map((rec) => {
+              const isSelected =
+                activeGoalType === rec.id &&
+                goals.calories === rec.calories &&
+                goals.protein === rec.protein;
+
+              return (
+                <button
+                  key={rec.id}
+                  type="button"
+                  onClick={() => onApplyRecommendation(rec)}
+                  className={`text-left p-3 rounded-xl border transition-all ${
+                    isSelected
+                      ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
+                      : 'bg-slate-50/80 hover:bg-indigo-50/60 border-slate-200 hover:border-indigo-300 text-slate-900'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="text-xs font-extrabold">{rec.name}</span>
+                    <span
+                      className={`text-xs font-extrabold tabular-nums ${
+                        isSelected ? 'text-indigo-100' : 'text-indigo-600'
+                      }`}
+                    >
+                      {rec.calories.toLocaleString()} kcal
+                    </span>
+                  </div>
+                  <p
+                    className={`text-[11px] mt-0.5 truncate ${
+                      isSelected ? 'text-indigo-100' : 'text-slate-500'
+                    }`}
+                  >
+                    {rec.desc}
+                  </p>
+                  <div
+                    className={`text-[11px] font-bold mt-1.5 tabular-nums ${
+                      isSelected ? 'text-white' : 'text-slate-700'
+                    }`}
+                  >
+                    탄{rec.carbs} · 단{rec.protein} · 지{rec.fat}g
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </section>
+    </header>
+  );
+}
+
+// --- src/components/MealManager.jsx ---
+function MealManager({
+  meals,
+  customFavorites = [],
+  onAddMeal,
+  onDeleteMeal,
+  onAddFavorite,
+  onDeleteFavorite,
+}) {
+  const [selectedCategory, setSelectedCategory] = useState('전체');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [showGradeGuide, setShowGradeGuide] = useState(false);
+  const [showAddFavForm, setShowAddFavForm] = useState(false);
+  const [saveToFavChecked, setSaveToFavChecked] = useState(false);
+
+  const [form, setForm] = useState({
+    name: '',
+    mealTime: '점심',
+    price: '',
+    calories: '',
+    carbs: '',
+    protein: '',
+    fat: '',
+  });
+  const [isCaloriesManual, setIsCaloriesManual] = useState(false);
+
+  const [favForm, setFavForm] = useState({
+    name: '',
+    category: '내 메뉴',
+    mealTime: '점심',
+    price: '',
+    calories: '',
+    carbs: '',
+    protein: '',
+    fat: '',
+  });
+  const [isFavCalManual, setIsFavCalManual] = useState(false);
+
+  const allFavorites = useMemo(
+    () => [...customFavorites, ...CAMPUS_MENU_PRESETS],
+    [customFavorites]
+  );
+
+  const filteredPresets = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return allFavorites.filter((item) => {
+      const catOk = selectedCategory === '전체' || item.category === selectedCategory;
+      const searchOk = !q || item.name.toLowerCase().includes(q) || item.category.toLowerCase().includes(q);
+      return catOk && searchOk;
+    });
+  }, [allFavorites, selectedCategory, searchQuery]);
+
+  const filteredMeals = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return meals;
+    return meals.filter((m) => m.name.toLowerCase().includes(q) || m.mealTime.toLowerCase().includes(q));
+  }, [meals, searchQuery]);
+
+  const previewProteinValue = calculateProteinValue(form.protein, form.price);
+
+  const computeAutoKcal = (carbsVal, proteinVal, fatVal) => {
+    if (carbsVal === '' && proteinVal === '' && fatVal === '') return '';
+    const c = Math.max(0, Number(carbsVal) || 0);
+    const p = Math.max(0, Number(proteinVal) || 0);
+    const f = Math.max(0, Number(fatVal) || 0);
+    return String(Math.round(c * 4 + p * 4 + f * 9));
+  };
+
+  const handleMacroChange = (field, value) => {
+    setForm((prev) => {
+      const next = { ...prev, [field]: value };
+      if (!isCaloriesManual) {
+        next.calories = computeAutoKcal(next.carbs, next.protein, next.fat);
+      }
+      return next;
+    });
+  };
+
+  const handleFavMacroChange = (field, value) => {
+    setFavForm((prev) => {
+      const next = { ...prev, [field]: value };
+      if (!isFavCalManual) {
+        next.calories = computeAutoKcal(next.carbs, next.protein, next.fat);
+      }
+      return next;
+    });
+  };
+
+  const handleQuickAdd = (preset) => {
+    onAddMeal({
+      name: preset.name,
+      mealTime: preset.mealTime,
+      price: preset.price,
+      calories: preset.calories,
+      carbs: preset.carbs,
+      protein: preset.protein,
+      fat: preset.fat,
+    });
+  };
+
+  const handleCreateFavorite = (e) => {
+    e.preventDefault();
+    if (!favForm.name.trim()) return;
+    const carbs = Math.max(0, Number(favForm.carbs) || 0);
+    const protein = Math.max(0, Number(favForm.protein) || 0);
+    const fat = Math.max(0, Number(favForm.fat) || 0);
+    const calories =
+      Number(favForm.calories) > 0
+        ? Math.round(Number(favForm.calories))
+        : Math.round(carbs * 4 + protein * 4 + fat * 9);
+
+    onAddFavorite({
+      id: `fav-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      name: favForm.name.trim(),
+      category: favForm.category || '내 메뉴',
+      mealTime: favForm.mealTime,
+      price: Math.max(0, Number(favForm.price) || 0),
+      calories,
+      carbs,
+      protein,
+      fat,
+      isCustom: true,
+    });
+
+    setFavForm({
+      name: '',
+      category: '내 메뉴',
+      mealTime: '점심',
+      price: '',
+      calories: '',
+      carbs: '',
+      protein: '',
+      fat: '',
+    });
+    setIsFavCalManual(false);
+    setShowAddFavForm(false);
+  };
+
+  const handleFormSubmit = (e) => {
+    e.preventDefault();
+    if (!form.name.trim()) return;
+
+    const carbs = Math.max(0, Number(form.carbs) || 0);
+    const protein = Math.max(0, Number(form.protein) || 0);
+    const fat = Math.max(0, Number(form.fat) || 0);
+    const inputCal = Number(form.calories);
+    const calories = inputCal > 0 ? Math.round(inputCal) : Math.round(carbs * 4 + protein * 4 + fat * 9);
+    const price = Math.max(0, Number(form.price) || 0);
+
+    onAddMeal({
+      name: form.name.trim(),
+      mealTime: form.mealTime,
+      price,
+      calories,
+      carbs,
+      protein,
+      fat,
+    });
+
+    if (saveToFavChecked) {
+      onAddFavorite({
+        id: `fav-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        name: form.name.trim(),
+        category: '내 메뉴',
+        mealTime: form.mealTime,
+        price,
+        calories,
+        carbs,
+        protein,
+        fat,
+        isCustom: true,
+      });
+    }
+
+    setForm({
+      name: '',
+      mealTime: form.mealTime,
+      price: '',
+      calories: '',
+      carbs: '',
+      protein: '',
+      fat: '',
+    });
+    setIsCaloriesManual(false);
+    setSaveToFavChecked(false);
+  };
+
+  return (
+    <div className="space-y-5">
+      {/* Favorites Quick Add & Search Card */}
+      <section className="bg-white rounded-2xl p-5 border border-slate-200/80 shadow-sm space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <div className="p-2 rounded-xl bg-emerald-100 text-emerald-700">
+              <UtensilsIcon className="w-5 h-5" />
+            </div>
+            <div>
+              <h2 className="text-base font-extrabold text-slate-900">즐겨찾기</h2>
+              <p className="text-xs text-slate-500">
+                클릭 한 번으로 식단 기록 · 자주 먹는 메뉴를 직접 등록할 수 있습니다
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 self-start sm:self-auto flex-wrap">
+            <button
+              type="button"
+              onClick={() => setShowAddFavForm((v) => !v)}
+              className="inline-flex items-center gap-1 text-xs font-bold text-emerald-700 hover:text-emerald-800 bg-emerald-50 border border-emerald-200 px-2.5 py-1.5 rounded-lg transition-colors"
+            >
+              <PlusIcon className="w-3.5 h-3.5" />
+              {showAddFavForm ? '등록 닫기' : '메뉴 직접 등록'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowGradeGuide((v) => !v)}
+              className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-600 hover:text-indigo-800 bg-indigo-50 px-2.5 py-1.5 rounded-lg"
+            >
+              <InfoIcon className="w-3.5 h-3.5" />
+              가성비 등급 기준
+            </button>
+          </div>
+        </div>
+
+        {showAddFavForm && (
+          <form
+            onSubmit={handleCreateFavorite}
+            className="p-4 rounded-xl bg-emerald-50/70 border border-emerald-200 space-y-3"
+          >
+            <div className="text-xs font-extrabold text-emerald-900">
+              나만의 즐겨찾기 메뉴 등록
+            </div>
+            <div className="grid grid-cols-12 gap-2">
+              <div className="col-span-12 sm:col-span-5">
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">메뉴명 *</label>
+                <input
+                  type="text"
+                  value={favForm.name}
+                  onChange={(e) => setFavForm({ ...favForm, name: e.target.value })}
+                  placeholder="예: 정문 국밥, 헬스장 프로틴바"
+                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                  required
+                />
+              </div>
+              <div className="col-span-6 sm:col-span-3">
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">분류</label>
+                <select
+                  value={favForm.category}
+                  onChange={(e) => setFavForm({ ...favForm, category: e.target.value })}
+                  className="w-full px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                >
+                  {MEAL_CATEGORIES.filter((c) => c !== '전체').map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="col-span-6 sm:col-span-4">
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">가격 (원)</label>
+                <input
+                  type="number"
+                  min="0"
+                  step="100"
+                  value={favForm.price}
+                  onChange={(e) => setFavForm({ ...favForm, price: e.target.value })}
+                  placeholder="예: 6000"
+                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs tabular-nums focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                />
+              </div>
+
+              <div className="col-span-6 sm:col-span-3">
+                <label className="block text-[11px] font-semibold text-sky-700 mb-1">탄수화물 (g)</label>
+                <input
+                  type="number"
+                  min="0"
+                  step="0.1"
+                  value={favForm.carbs}
+                  onChange={(e) => handleFavMacroChange('carbs', e.target.value)}
+                  placeholder="0"
+                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs tabular-nums focus:outline-none focus:ring-2 focus:ring-sky-500"
+                />
+              </div>
+              <div className="col-span-6 sm:col-span-3">
+                <label className="block text-[11px] font-semibold text-emerald-700 mb-1">단백질 (g)</label>
+                <input
+                  type="number"
+                  min="0"
+                  step="0.1"
+                  value={favForm.protein}
+                  onChange={(e) => handleFavMacroChange('protein', e.target.value)}
+                  placeholder="0"
+                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs tabular-nums focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                />
+              </div>
+              <div className="col-span-6 sm:col-span-3">
+                <label className="block text-[11px] font-semibold text-amber-700 mb-1">지방 (g)</label>
+                <input
+                  type="number"
+                  min="0"
+                  step="0.1"
+                  value={favForm.fat}
+                  onChange={(e) => handleFavMacroChange('fat', e.target.value)}
+                  placeholder="0"
+                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs tabular-nums focus:outline-none focus:ring-2 focus:ring-amber-500"
+                />
+              </div>
+              <div className="col-span-6 sm:col-span-3">
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                  칼로리 (kcal)
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  value={favForm.calories}
+                  onChange={(e) => {
+                    setIsFavCalManual(e.target.value !== '');
+                    setFavForm({ ...favForm, calories: e.target.value });
+                  }}
+                  placeholder="자동계산"
+                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs tabular-nums focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                />
+              </div>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowAddFavForm(false)}
+                className="px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-600 hover:bg-emerald-100"
+              >
+                취소
+              </button>
+              <button
+                type="submit"
+                className="px-3.5 py-1.5 rounded-lg text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white"
+              >
+                즐겨찾기에 저장
+              </button>
+            </div>
+          </form>
+        )}
+
+        {showGradeGuide && (
+          <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-700 space-y-2">
+            <div className="font-bold text-slate-900">
+              가성비 단백질 지수 = (단백질 g ÷ 가격 원) × 1,000원
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              <div className="px-2.5 py-1.5 rounded-lg bg-emerald-100 text-emerald-800 font-bold">
+                S등급: 8.0g 이상
+              </div>
+              <div className="px-2.5 py-1.5 rounded-lg bg-sky-100 text-sky-800 font-bold">
+                A등급: 5.5~7.9g
+              </div>
+              <div className="px-2.5 py-1.5 rounded-lg bg-amber-100 text-amber-800 font-bold">
+                B등급: 3.0~5.4g
+              </div>
+              <div className="px-2.5 py-1.5 rounded-lg bg-rose-100 text-rose-800 font-bold">
+                C등급: 3.0g 미만
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Search + Category Filter */}
+        <div className="flex flex-col sm:flex-row gap-2.5">
+          <div className="relative flex-1">
+            <SearchIcon className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="메뉴명 검색 (예: 제육, 닭가슴살, 프로틴, 돈까스...)"
+              className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-sm focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            />
+          </div>
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0">
+            {MEAL_CATEGORIES.map((cat) => (
+              <button
+                key={cat}
+                type="button"
+                onClick={() => setSelectedCategory(cat)}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition-colors ${
+                  selectedCategory === cat
+                    ? 'bg-slate-900 text-white'
+                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                }`}
+              >
+                {cat}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Favorites Grid */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-64 overflow-y-auto custom-scrollbar pr-1">
+          {filteredPresets.map((item) => {
+            const pv = calculateProteinValue(item.protein, item.price);
+            return (
+              <div
+                key={item.id}
+                onClick={() => handleQuickAdd(item)}
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    handleQuickAdd(item);
+                  }
+                }}
+                className="group cursor-pointer text-left p-3 rounded-xl border border-slate-200 hover:border-emerald-400 hover:bg-emerald-50/40 transition-all flex items-center justify-between gap-2"
+              >
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    {item.isCustom && (
+                      <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700 shrink-0">
+                        내 메뉴
+                      </span>
+                    )}
+                    <span className="text-sm font-bold text-slate-800 truncate group-hover:text-emerald-800">
+                      {item.name}
+                    </span>
+                    <span className={`text-[10px] font-extrabold px-1.5 py-0.5 rounded border shrink-0 ${pv.badgeClass}`}>
+                      {pv.grade} {item.price > 0 ? `(${pv.per1000Won.toFixed(1)}g)` : ''}
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-slate-500 mt-1 tabular-nums">
+                    ₩{Number(item.price || 0).toLocaleString()} · {item.calories}kcal · 탄{item.carbs}/단{item.protein}/지{item.fat}g
+                  </div>
+                </div>
+                <div className="flex items-center gap-1 shrink-0">
+                  {item.isCustom && onDeleteFavorite && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onDeleteFavorite(item.id);
+                      }}
+                      className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors"
+                      title="즐겨찾기에서 삭제"
+                      aria-label={`${item.name} 즐겨찾기 삭제`}
+                    >
+                      <TrashIcon className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                  <span className="p-1.5 rounded-lg bg-slate-100 text-slate-600 group-hover:bg-emerald-600 group-hover:text-white transition-colors">
+                    <PlusIcon className="w-4 h-4" />
+                  </span>
+                </div>
+              </div>
+            );
+          })}
+          {filteredPresets.length === 0 && (
+            <div className="col-span-full py-6 text-center text-xs text-slate-400">
+              검색어와 일치하는 즐겨찾기 메뉴가 없습니다. &quot;메뉴 직접 등록&quot;으로 추가해 보세요!
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* Manual Food Input Form */}
+      <section className="bg-white rounded-2xl p-5 border border-slate-200/80 shadow-sm space-y-4">
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <h2 className="text-base font-extrabold text-slate-900">직접 음식 입력하기</h2>
+          {/* Live Protein Value Preview */}
+          <div className="flex items-center gap-2 text-xs">
+            <span className="text-slate-500">예상 가성비 단백질 지수:</span>
+            <span className={`font-extrabold px-2 py-0.5 rounded-lg border tabular-nums ${previewProteinValue.badgeClass}`}>
+              {Number(form.price) > 0
+                ? `${previewProteinValue.grade}등급 · 1,000원당 ${previewProteinValue.per1000Won.toFixed(1)}g`
+                : '가격·단백질 입력 시 자동 계산'}
+            </span>
+          </div>
+        </div>
+
+        <form onSubmit={handleFormSubmit} className="space-y-3">
+          <div className="grid grid-cols-12 gap-2.5">
+            <div className="col-span-12 sm:col-span-5">
+              <label className="block text-[11px] font-semibold text-slate-600 mb-1">음식명 *</label>
+              <input
+                type="text"
+                value={form.name}
+                onChange={(e) => setForm({ ...form, name: e.target.value })}
+                placeholder="예: 정문 앞 김치찌개"
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                required
+              />
+            </div>
+
+            <div className="col-span-6 sm:col-span-3">
+              <label className="block text-[11px] font-semibold text-slate-600 mb-1">식사 구분</label>
+              <select
+                value={form.mealTime}
+                onChange={(e) => setForm({ ...form, mealTime: e.target.value })}
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              >
+                {MEAL_TIMES.map((t) => (
+                  <option key={t} value={t}>
+                    {t}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="col-span-6 sm:col-span-4">
+              <label className="block text-[11px] font-semibold text-slate-600 mb-1">가격 (원)</label>
+              <input
+                type="number"
+                min="0"
+                step="100"
+                value={form.price}
+                onChange={(e) => setForm({ ...form, price: e.target.value })}
+                placeholder="예: 6500"
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm tabular-nums focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              />
+            </div>
+
+            <div className="col-span-6 sm:col-span-3">
+              <div className="flex items-center justify-between mb-1">
+                <label className="block text-[11px] font-semibold text-slate-600">
+                  칼로리 (kcal)
+                </label>
+                {isCaloriesManual ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsCaloriesManual(false);
+                      setForm((prev) => ({
+                        ...prev,
+                        calories: computeAutoKcal(prev.carbs, prev.protein, prev.fat),
+                      }));
+                    }}
+                    className="text-[10px] font-bold text-indigo-600 hover:underline"
+                  >
+                    자동계산
+                  </button>
+                ) : (
+                  <span className="text-[10px] font-semibold text-emerald-600">자동반영</span>
+                )}
+              </div>
+              <input
+                type="number"
+                min="0"
+                value={form.calories}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  if (val === '') {
+                    setIsCaloriesManual(false);
+                    setForm((prev) => ({
+                      ...prev,
+                      calories: computeAutoKcal(prev.carbs, prev.protein, prev.fat),
+                    }));
+                  } else {
+                    setIsCaloriesManual(true);
+                    setForm((prev) => ({ ...prev, calories: val }));
+                  }
+                }}
+                placeholder="탄·단·지 입력 시 자동 계산"
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm tabular-nums focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              />
+            </div>
+
+            <div className="col-span-6 sm:col-span-3">
+              <label className="block text-[11px] font-semibold text-sky-700 mb-1">탄수화물 (g)</label>
+              <input
+                type="number"
+                min="0"
+                step="0.1"
+                value={form.carbs}
+                onChange={(e) => handleMacroChange('carbs', e.target.value)}
+                placeholder="0"
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm tabular-nums focus:outline-none focus:ring-2 focus:ring-sky-500"
+              />
+            </div>
+
+            <div className="col-span-6 sm:col-span-3">
+              <label className="block text-[11px] font-semibold text-emerald-700 mb-1">단백질 (g)</label>
+              <input
+                type="number"
+                min="0"
+                step="0.1"
+                value={form.protein}
+                onChange={(e) => handleMacroChange('protein', e.target.value)}
+                placeholder="0"
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm tabular-nums focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              />
+            </div>
+
+            <div className="col-span-6 sm:col-span-3">
+              <label className="block text-[11px] font-semibold text-amber-700 mb-1">지방 (g)</label>
+              <input
+                type="number"
+                min="0"
+                step="0.1"
+                value={form.fat}
+                onChange={(e) => handleMacroChange('fat', e.target.value)}
+                placeholder="0"
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm tabular-nums focus:outline-none focus:ring-2 focus:ring-amber-500"
+              />
+            </div>
+          </div>
+
+          <label className="inline-flex items-center gap-2 text-xs text-slate-600 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={saveToFavChecked}
+              onChange={(e) => setSaveToFavChecked(e.target.checked)}
+              className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+            />
+            <span>이 음식을 <strong>즐겨찾기</strong>에도 함께 저장하기</span>
+          </label>
+
+          <button
+            type="submit"
+            className="w-full py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-bold flex items-center justify-center gap-1.5 transition-colors"
+          >
+            <PlusIcon className="w-4 h-4" />
+            오늘 식단에 추가하기
+          </button>
+        </form>
+      </section>
+
+      {/* Logged Food Cards */}
+      <section className="bg-white rounded-2xl p-5 border border-slate-200/80 shadow-sm space-y-3.5">
+        <div className="flex items-center justify-between">
+          <h2 className="text-base font-extrabold text-slate-900">
+            오늘 등록된 식단 ({filteredMeals.length}건)
+          </h2>
+          <span className="text-xs text-slate-500">최신 등록순</span>
+        </div>
+
+        {filteredMeals.length === 0 ? (
+          <div className="py-10 text-center rounded-xl border border-dashed border-slate-200 bg-slate-50/50">
+            <p className="text-sm font-semibold text-slate-500">등록된 식단이 없습니다.</p>
+            <p className="text-xs text-slate-400 mt-1">
+              위 학식·편의점 퀵 메뉴를 누르거나 직접 음식을 입력해 보세요.
+            </p>
+          </div>
+        ) : (
+          <div className="space-y-2.5">
+            {filteredMeals.map((meal) => {
+              const pv = calculateProteinValue(meal.protein, meal.price);
+              return (
+                <article
+                  key={meal.id}
+                  className="p-4 rounded-xl border border-slate-200/90 hover:border-slate-300 bg-slate-50/50 hover:bg-white transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                >
+                  <div className="space-y-1.5 min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-[11px] font-bold px-2 py-0.5 rounded-md bg-slate-200/80 text-slate-700">
+                        {meal.mealTime}
+                      </span>
+                      <h3 className="text-sm font-extrabold text-slate-900 truncate">
+                        {meal.name}
+                      </h3>
+                      <span className="text-xs font-semibold text-slate-500 tabular-nums">
+                        ₩{Number(meal.price || 0).toLocaleString()}
+                      </span>
+                      <div className="relative group/tip inline-flex items-center">
+                        <span
+                          className={`inline-flex items-center gap-1 text-[11px] font-extrabold px-2 py-0.5 rounded-full border cursor-help tabular-nums ${pv.badgeClass}`}
+                        >
+                          가성비 {pv.grade}등급 ·{' '}
+                          {meal.price > 0 ? `${pv.per1000Won.toFixed(1)}g/천원` : '가격 미입력'}
+                        </span>
+                        <div className="pointer-events-none opacity-0 group-hover/tip:opacity-100 transition-opacity absolute left-0 bottom-full mb-1.5 w-60 p-2.5 rounded-xl bg-slate-900 text-white text-[11px] shadow-xl z-20">
+                          <div className="font-bold">{pv.label}</div>
+                          <div className="text-slate-300 mt-0.5">{pv.description}</div>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 flex-wrap text-xs tabular-nums">
+                      <span className="font-extrabold text-slate-900">
+                        {Number(meal.calories).toLocaleString()} kcal
+                      </span>
+                      <span className="text-slate-300">|</span>
+                      <span className="px-2 py-0.5 rounded bg-sky-50 text-sky-800 font-semibold">
+                        탄수화물 {meal.carbs}g
+                      </span>
+                      <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 font-semibold">
+                        단백질 {meal.protein}g
+                      </span>
+                      <span className="px-2 py-0.5 rounded bg-amber-50 text-amber-800 font-semibold">
+                        지방 {meal.fat}g
+                      </span>
+                      {meal.addedAt && (
+                        <span className="text-[11px] text-slate-400 ml-1">{meal.addedAt}</span>
+                      )}
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => onDeleteMeal(meal.id)}
+                    className="self-end sm:self-center inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-500 hover:text-rose-600 hover:bg-rose-50 transition-colors shrink-0"
+                    aria-label={`${meal.name} 삭제`}
+                  >
+                    <TrashIcon className="w-4 h-4" />
+                    삭제
+                  </button>
+                </article>
+              );
+            })}
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}
+
+// --- src/components/SupplementDashboard.jsx ---
+function CaffeineWarningModal({ isOpen, currentMg, onClose, onUndoLast }) {
+  if (!isOpen) return null;
+
+  const overMg = Math.round((currentMg - 400) * 10) / 10;
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4">
+      <div className="bg-white rounded-2xl shadow-2xl border-2 border-rose-400 w-full max-w-md overflow-hidden">
+        <div className="px-6 py-4 bg-rose-600 text-white flex items-center justify-between">
+          <div className="flex items-center gap-2.5">
+            <div className="p-2 rounded-xl bg-white/20">
+              <AlertTriangleIcon className="w-6 h-6" />
+            </div>
+            <div>
+              <h3 className="text-base font-extrabold">카페인 일일 상한 초과 경고!</h3>
+              <p className="text-xs text-rose-100">식약처 성인 일일 권장 상한(400mg) 초과</p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1.5 rounded-lg text-rose-100 hover:text-white hover:bg-white/15"
+            aria-label="닫기"
+          >
+            <XIcon className="w-5 h-5" />
+          </button>
+        </div>
+
+        <div className="p-6 space-y-4">
+          <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-center">
+            <div className="text-xs font-bold text-rose-700">현재 누적 카페인 섭취량</div>
+            <div className="text-3xl font-extrabold text-rose-600 tabular-nums mt-1">
+              {currentMg} mg
+              <span className="text-sm font-semibold text-rose-400 ml-1">/ 400 mg</span>
+            </div>
+            <div className="text-xs font-bold text-rose-700 mt-1 tabular-nums">
+              안전 상한보다 +{overMg} mg 초과했습니다
+            </div>
+          </div>
+
+          <div className="text-xs text-slate-700 space-y-1.5 bg-slate-50 p-3.5 rounded-xl border border-slate-200 leading-relaxed">
+            <p className="font-bold text-slate-900">주의 및 권장 조치</p>
+            <p>• 과도한 카페인은 <strong>심계항진, 손 떨림, 위장 장애, 수면 질 저하</strong>를 유발할 수 있습니다.</p>
+            <p>• 오늘 남은 시간 동안 커피·에너지음료·프리워크아웃 추가 섭취를 중단하세요.</p>
+            <p>• 물 500ml 이상을 충분히 섭취해 배출을 도와주세요.</p>
+          </div>
+
+          <div className="flex items-center gap-2.5">
+            {onUndoLast && (
+              <button
+                type="button"
+                onClick={onUndoLast}
+                className="flex-1 py-2.5 rounded-xl border border-rose-300 text-rose-700 hover:bg-rose-50 text-xs font-bold transition-colors"
+              >
+                방금 입력 취소하기
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              className="flex-1 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold transition-colors"
+            >
+              확인했습니다
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function SupplementDashboard({
+  supplements = [],
+  supplementTotals,
+  supplementLogs,
+  onAddSupplement,
+  onDeleteSupplementLog,
+  onAddSupplementItem,
+  onDeleteSupplementItem,
+}) {
+  const [customAmounts, setCustomAmounts] = useState({});
+  const [showAddForm, setShowAddForm] = useState(false);
+  const [showLibrary, setShowLibrary] = useState(false);
+  const [showLibraryHelp, setShowLibraryHelp] = useState(false);
+  const [openInfoKeys, setOpenInfoKeys] = useState({});
+  const [libSearch, setLibSearch] = useState('');
+  const [newSupp, setNewSupp] = useState({
+    name: '',
+    unit: 'mg',
+    target: '',
+    serving: '',
+    maxSafe: '',
+    guide: '',
+  });
+
+  const addedKeys = new Set(supplements.map((s) => s.key));
+  const libraryCatalog = [...SUPPLEMENT_LIBRARY, ...SUPPLEMENTS_CONFIG];
+
+  const filteredLibrary = libraryCatalog.filter((item) => {
+    const q = libSearch.trim().toLowerCase();
+    return (
+      !q ||
+      item.name.toLowerCase().includes(q) ||
+      item.guide.toLowerCase().includes(q) ||
+      (item.effect && item.effect.toLowerCase().includes(q))
+    );
+  });
+
+  const toggleItemInfo = (key) => {
+    setOpenInfoKeys((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+
+  const handleQuickAddFromLibrary = (libItem) => {
+    if (addedKeys.has(libItem.key)) return;
+    onAddSupplementItem({
+      ...libItem,
+      fromLibrary: true,
+    });
+  };
+
+  const handleCustomAdd = (e, config) => {
+    e.preventDefault();
+    const val = Number(customAmounts[config.key]);
+    if (!val || val <= 0) return;
+    onAddSupplement(config, val, '직접 입력');
+    setCustomAmounts((prev) => ({ ...prev, [config.key]: '' }));
+  };
+
+  const handleCreateSupplement = (e) => {
+    e.preventDefault();
+    const name = newSupp.name.trim();
+    const target = Number(newSupp.target);
+    if (!name || !target || target <= 0) return;
+
+    const serving = Number(newSupp.serving) > 0 ? Number(newSupp.serving) : target;
+    const maxSafe =
+      Number(newSupp.maxSafe) >= target ? Number(newSupp.maxSafe) : Math.round(target * 2 * 10) / 10;
+
+    onAddSupplementItem({
+      key: `custom-supp-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      name,
+      unit: newSupp.unit,
+      target,
+      maxSafe,
+      isUpperLimitStrict: false,
+      isCustom: true,
+      step: newSupp.unit === 'g' ? 0.5 : 1,
+      effect:
+        newSupp.guide.trim() ||
+        `직접 등록한 보충제입니다. 하루 목표 ${target}${newSupp.unit}, 안전 참고 상한 ${maxSafe}${newSupp.unit} 기준으로 관리됩니다.`,
+      guide:
+        newSupp.guide.trim() ||
+        `일일 목표 ${target}${newSupp.unit} · 안전 참고 범위 최대 ${maxSafe}${newSupp.unit}`,
+      presets: [{ label: `1회분 (+${serving}${newSupp.unit})`, amount: serving }],
+    });
+
+    setNewSupp({
+      name: '',
+      unit: 'mg',
+      target: '',
+      serving: '',
+      maxSafe: '',
+      guide: '',
+    });
+    setShowAddForm(false);
+  };
+
+  return (
+    <section className="bg-white rounded-2xl p-5 border border-slate-200/80 shadow-sm space-y-4">
+      <div className="flex items-center justify-between gap-2 flex-wrap">
+        <div className="flex items-center gap-2.5">
+          <div className="p-2 rounded-xl bg-violet-100 text-violet-700">
+            <PillIcon className="w-5 h-5" />
+          </div>
+          <div>
+            <h2 className="text-base font-extrabold text-slate-900">보충제 대시보드</h2>
+            <p className="text-xs text-slate-500">
+              안전 범위 게이지 · 카페인 400mg 초과 시 즉시 경고
+            </p>
+          </div>
+        </div>
+        <div className="flex items-center gap-1.5 flex-wrap">
+          <button
+            type="button"
+            onClick={() => {
+              setShowLibrary((v) => !v);
+              setShowAddForm(false);
+            }}
+            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-bold bg-indigo-600 text-white hover:bg-indigo-700 transition-colors"
+          >
+            <PlusIcon className="w-3.5 h-3.5" />
+            {showLibrary ? '성분 목록 닫기' : '성분 바로 추가'}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setShowAddForm((v) => !v);
+              setShowLibrary(false);
+            }}
+            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-bold bg-violet-50 text-violet-700 border border-violet-200 hover:bg-violet-100 transition-colors"
+          >
+            <PlusIcon className="w-3.5 h-3.5" />
+            {showAddForm ? '입력 닫기' : '보충제 직접 추가'}
+          </button>
+        </div>
+      </div>
+
+      {/* One-Click Supplement Library Picker */}
+      {showLibrary && (
+        <div className="p-4 rounded-xl bg-indigo-50/70 border border-indigo-200 space-y-3">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div>
+              <div className="text-xs font-extrabold text-indigo-950">
+                보충제 성분 라이브러리 (원클릭 추가)
+              </div>
+              <p className="text-[11px] text-indigo-700">
+                선택 시 1인 일일 권장 섭취량 및 안전 상한선이 자동으로 설정됩니다
+              </p>
+            </div>
+            <div className="flex items-center gap-1.5 w-full sm:w-auto">
+              <input
+                type="text"
+                value={libSearch}
+                onChange={(e) => setLibSearch(e.target.value)}
+                placeholder="성분 검색 (예: 글루타민, 티아닌, 아르기닌)"
+                className="flex-1 sm:w-52 px-2.5 py-1.5 rounded-lg border border-indigo-200 bg-white text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              />
+              <button
+                type="button"
+                onClick={() => setShowLibraryHelp((v) => !v)}
+                aria-label="성분별 효과 안내 보기"
+                title="초보자용 성분 효과 가이드"
+                className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 transition-colors ${
+                  showLibraryHelp
+                    ? 'bg-indigo-600 text-white shadow-sm'
+                    : 'bg-white text-indigo-600 border border-indigo-300 hover:bg-indigo-100'
+                }`}
+              >
+                <HelpCircleIcon className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+
+          {showLibraryHelp && (
+            <div className="p-3.5 rounded-xl bg-white border border-indigo-200 shadow-sm space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-xs font-extrabold text-indigo-950">
+                  초보자를 위한 성분별 효과 한눈에 보기
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowLibraryHelp(false)}
+                  className="text-[11px] font-bold text-slate-400 hover:text-slate-700"
+                >
+                  닫기
+                </button>
+              </div>
+              <p className="text-[11px] text-indigo-700 bg-indigo-50/70 px-2.5 py-1.5 rounded-lg">
+                처음이라면 기본 <strong>오메가-3 · 비타민 D3 · 크레아틴</strong>부터 시작하고, 펌핑/회복/집중력 등 내 목표에 맞는 성분을 추가해 보세요.
+              </p>
+              <div className="grid grid-cols-1 gap-1.5 max-h-48 overflow-y-auto custom-scrollbar pr-1">
+                {filteredLibrary.map((item) => (
+                  <div
+                    key={`help-${item.key}`}
+                    className="p-2 rounded-lg bg-slate-50 border border-slate-200/70 text-[11px] leading-relaxed"
+                  >
+                    <span className="font-extrabold text-slate-900 mr-1.5">{item.name}</span>
+                    <span className="text-slate-600">{item.effect}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-60 overflow-y-auto custom-scrollbar pr-1">
+            {filteredLibrary.map((item) => {
+              const isAdded = addedKeys.has(item.key);
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  disabled={isAdded}
+                  onClick={() => handleQuickAddFromLibrary(item)}
+                  className={`text-left p-2.5 rounded-xl border transition-all flex items-center justify-between gap-2 ${
+                    isAdded
+                      ? 'bg-emerald-50/80 border-emerald-200 opacity-80 cursor-default'
+                      : 'bg-white border-indigo-200/80 hover:border-indigo-400 hover:bg-indigo-50/40'
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-xs font-extrabold text-slate-900 truncate">
+                        {item.name}
+                      </span>
+                      <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 tabular-nums shrink-0">
+                        권장 {item.target}{item.unit}
+                      </span>
+                    </div>
+                    <div className="text-[10px] text-slate-500 mt-0.5 truncate">
+                      상한 {item.maxSafe}{item.unit} · {item.guide.split('·')[1]?.trim() || item.guide}
+                    </div>
+                  </div>
+                  <span
+                    className={`text-[11px] font-extrabold px-2 py-1 rounded-lg shrink-0 ${
+                      isAdded
+                        ? 'bg-emerald-100 text-emerald-700'
+                        : 'bg-indigo-600 text-white'
+                    }`}
+                  >
+                    {isAdded ? '추가됨' : '+ 추가'}
+                  </span>
+                </button>
+              );
+            })}
+            {filteredLibrary.length === 0 && (
+              <div className="col-span-full py-4 text-center text-xs text-slate-500">
+                검색 결과가 없습니다. &quot;보충제 직접 추가&quot;로 등록해 보세요!
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Custom Supplement Creation Form */}
+      {showAddForm && (
+        <form
+          onSubmit={handleCreateSupplement}
+          className="p-4 rounded-xl bg-violet-50/70 border border-violet-200 space-y-3"
+        >
+          <div className="text-xs font-extrabold text-violet-900">
+            나만의 보충제 / 영양제 추가하기
+          </div>
+          <div className="grid grid-cols-12 gap-2">
+            <div className="col-span-7 sm:col-span-5">
+              <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                보충제 이름 *
+              </label>
+              <input
+                type="text"
+                value={newSupp.name}
+                onChange={(e) => setNewSupp({ ...newSupp, name: e.target.value })}
+                placeholder="예: 마그네슘, 오메가3"
+                className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs focus:outline-none focus:ring-2 focus:ring-violet-500"
+                required
+              />
+            </div>
+
+            <div className="col-span-5 sm:col-span-3">
+              <label className="block text-[11px] font-semibold text-slate-600 mb-1">단위</label>
+              <select
+                value={newSupp.unit}
+                onChange={(e) => setNewSupp({ ...newSupp, unit: e.target.value })}
+                className="w-full px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs focus:outline-none focus:ring-2 focus:ring-violet-500"
+              >
+                <option value="mg">mg</option>
+                <option value="g">g</option>
+                <option value="IU">IU</option>
+                <option value="정">정</option>
+                <option value="캡슐">캡슐</option>
+                <option value="ml">ml</option>
+              </select>
+            </div>
+
+            <div className="col-span-6 sm:col-span-4">
+              <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                일일 목표량 *
+              </label>
+              <input
+                type="number"
+                min="0.1"
+                step="any"
+                value={newSupp.target}
+                onChange={(e) => setNewSupp({ ...newSupp, target: e.target.value })}
+                placeholder="예: 400"
+                className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs tabular-nums focus:outline-none focus:ring-2 focus:ring-violet-500"
+                required
+              />
+            </div>
+
+            <div className="col-span-6 sm:col-span-4">
+              <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                1회 섭취량 (선택)
+              </label>
+              <input
+                type="number"
+                min="0.1"
+                step="any"
+                value={newSupp.serving}
+                onChange={(e) => setNewSupp({ ...newSupp, serving: e.target.value })}
+                placeholder="미입력 시 목표량"
+                className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs tabular-nums focus:outline-none focus:ring-2 focus:ring-violet-500"
+              />
+            </div>
+
+            <div className="col-span-6 sm:col-span-4">
+              <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                안전 상한선 (선택)
+              </label>
+              <input
+                type="number"
+                min="0.1"
+                step="any"
+                value={newSupp.maxSafe}
+                onChange={(e) => setNewSupp({ ...newSupp, maxSafe: e.target.value })}
+                placeholder="미입력 시 목표×2"
+                className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs tabular-nums focus:outline-none focus:ring-2 focus:ring-violet-500"
+              />
+            </div>
+
+            <div className="col-span-6 sm:col-span-4">
+              <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                메모 (선택)
+              </label>
+              <input
+                type="text"
+                value={newSupp.guide}
+                onChange={(e) => setNewSupp({ ...newSupp, guide: e.target.value })}
+                placeholder="예: 취침 전 복용"
+                className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs focus:outline-none focus:ring-2 focus:ring-violet-500"
+              />
+            </div>
+          </div>
+
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setShowAddForm(false)}
+              className="px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-600 hover:bg-violet-100"
+            >
+              취소
+            </button>
+            <button
+              type="submit"
+              className="px-3.5 py-1.5 rounded-lg text-xs font-bold bg-violet-600 hover:bg-violet-700 text-white"
+            >
+              대시보드에 추가
+            </button>
+          </div>
+        </form>
+      )}
+
+      {/* Supplement Gauges */}
+      <div className="space-y-3">
+        {supplements.length === 0 && (
+          <div className="py-8 text-center rounded-xl border border-dashed border-slate-200 bg-slate-50/60">
+            <p className="text-xs font-bold text-slate-500">등록된 보충제 성분이 없습니다.</p>
+            <p className="text-[11px] text-slate-400 mt-1">
+              상단의 &quot;성분 바로 추가&quot; 또는 &quot;보충제 직접 추가&quot;로 원하는 성분을 추가해 보세요.
+            </p>
+          </div>
+        )}
+        {supplements.map((cfg) => {
+          const current = Math.round((supplementTotals[cfg.key] || 0) * 10) / 10;
+          const pctOfMax = Math.min(100, (current / cfg.maxSafe) * 100);
+          const isCaffeineOver = cfg.key === 'caffeine' && current > 400;
+          const isCaffeineCaution = cfg.key === 'caffeine' && current >= 300 && current <= 400;
+          const isTargetReached = !cfg.isUpperLimitStrict && current >= cfg.target;
+          const isOverSafe = current > cfg.maxSafe;
+
+          let barColor = 'bg-indigo-500';
+          let badge = { text: '진행 중', cls: 'bg-slate-100 text-slate-600' };
+
+          if (isCaffeineOver || isOverSafe) {
+            barColor = 'bg-rose-500';
+            badge = { text: '상한 초과!', cls: 'bg-rose-100 text-rose-700 font-extrabold' };
+          } else if (isCaffeineCaution) {
+            barColor = 'bg-amber-500';
+            badge = { text: '주의 구간', cls: 'bg-amber-100 text-amber-800 font-bold' };
+          } else if (isTargetReached) {
+            barColor = 'bg-emerald-500';
+            badge = { text: '목표 달성', cls: 'bg-emerald-100 text-emerald-700 font-bold' };
+          } else if (cfg.key === 'caffeine') {
+            barColor = 'bg-sky-500';
+            badge = { text: '안전 범위', cls: 'bg-sky-100 text-sky-700 font-bold' };
+          }
+
+          const targetMarkerPct = Math.min(100, (cfg.target / cfg.maxSafe) * 100);
+
+          return (
+            <div
+              key={cfg.key}
+              className={`p-3.5 rounded-xl border transition-colors ${
+                isCaffeineOver
+                  ? 'bg-rose-50/70 border-rose-300'
+                  : 'bg-slate-50/70 border-slate-200/90'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span className="text-sm font-extrabold text-slate-900">{cfg.name}</span>
+                  <button
+                    type="button"
+                    onClick={() => toggleItemInfo(cfg.key)}
+                    aria-label={`${cfg.name} 역할 및 효과 안내`}
+                    title={`${cfg.name} 무슨 역할인지 보기`}
+                    className={`w-5 h-5 rounded-full flex items-center justify-center transition-colors ${
+                      openInfoKeys[cfg.key]
+                        ? 'bg-indigo-600 text-white'
+                        : 'bg-white text-slate-500 border border-slate-300 hover:text-indigo-600 hover:border-indigo-300'
+                    }`}
+                  >
+                    <HelpCircleIcon className="w-3.5 h-3.5" />
+                  </button>
+                  <span className={`text-[10px] px-2 py-0.5 rounded-full ${badge.cls}`}>
+                    {badge.text}
+                  </span>
+                  {cfg.isCustom && (
+                    <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-violet-100 text-violet-700">
+                      직접 추가
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center gap-2">
+                  <div className="text-xs font-extrabold tabular-nums text-slate-900">
+                    {current.toLocaleString()}
+                    <span className="text-slate-400 font-semibold">
+                      {' '}
+                      / {cfg.isUpperLimitStrict ? `상한 ${cfg.maxSafe}` : `목표 ${cfg.target}`}
+                      {cfg.unit}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onDeleteSupplementItem(cfg.key)}
+                    className="text-slate-400 hover:text-rose-600 transition-colors"
+                    title={`${cfg.name} 항목 삭제`}
+                    aria-label={`${cfg.name} 항목 삭제`}
+                  >
+                    <TrashIcon className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              {openInfoKeys[cfg.key] && (
+                <div className="mt-2 p-2.5 rounded-lg bg-white border border-indigo-200 text-[11px] text-slate-700 leading-relaxed">
+                  <span className="font-extrabold text-indigo-700 mr-1">역할/효과:</span>
+                  {cfg.effect || cfg.guide}
+                </div>
+              )}
+
+              {/* Safety Range Gauge Bar */}
+              <div className="relative w-full h-2.5 bg-slate-200 rounded-full overflow-hidden mt-2">
+                <div
+                  className={`h-full rounded-full transition-all duration-300 ${barColor}`}
+                  style={{ width: `${pctOfMax}%` }}
+                />
+                {!cfg.isUpperLimitStrict && (
+                  <div
+                    className="absolute top-0 bottom-0 w-0.5 bg-slate-700/70"
+                    style={{ left: `${targetMarkerPct}%` }}
+                    title={`목표량: ${cfg.target}${cfg.unit}`}
+                  />
+                )}
+              </div>
+
+              <div className="text-[11px] text-slate-500 mt-1.5">{cfg.guide}</div>
+
+              {/* Quick Presets + Custom Input */}
+              <div className="flex items-center justify-between gap-2 mt-2.5 flex-wrap">
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  {cfg.presets.map((p) => (
+                    <button
+                      key={p.label}
+                      type="button"
+                      onClick={() => onAddSupplement(cfg, p.amount, p.label)}
+                      className="px-2 py-1 rounded-lg bg-white border border-slate-200 hover:border-indigo-400 hover:bg-indigo-50 text-[11px] font-bold text-slate-700 transition-colors tabular-nums"
+                    >
+                      + {p.label} ({p.amount}{cfg.unit})
+                    </button>
+                  ))}
+                </div>
+
+                <form
+                  onSubmit={(e) => handleCustomAdd(e, cfg)}
+                  className="flex items-center gap-1"
+                >
+                  <input
+                    type="number"
+                    min="0"
+                    step={cfg.step}
+                    value={customAmounts[cfg.key] || ''}
+                    onChange={(e) =>
+                      setCustomAmounts((prev) => ({ ...prev, [cfg.key]: e.target.value }))
+                    }
+                    placeholder={`직접(${cfg.unit})`}
+                    className="w-20 px-2 py-1 rounded-lg border border-slate-200 bg-white text-[11px] tabular-nums focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  />
+                  <button
+                    type="submit"
+                    className="p-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-white"
+                    aria-label={`${cfg.name} 직접 추가`}
+                  >
+                    <PlusIcon className="w-3.5 h-3.5" />
+                  </button>
+                </form>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Recent Supplement Logs */}
+      {supplementLogs.length > 0 && (
+        <div className="pt-2 border-t border-slate-100">
+          <div className="text-xs font-bold text-slate-600 mb-2">
+            오늘 보충제 섭취 기록 ({supplementLogs.length}건)
+          </div>
+          <div className="space-y-1.5 max-h-36 overflow-y-auto custom-scrollbar pr-1">
+            {supplementLogs.map((log) => (
+              <div
+                key={log.id}
+                className="flex items-center justify-between px-3 py-1.5 rounded-lg bg-slate-50 border border-slate-200/70 text-xs"
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="font-bold text-slate-800">{log.name}</span>
+                  <span className="text-slate-500 truncate">{log.label}</span>
+                  <span className="font-extrabold text-indigo-700 tabular-nums">
+                    +{log.amount}{log.unit}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className="text-[11px] text-slate-400 tabular-nums">{log.addedAt}</span>
+                  <button
+                    type="button"
+                    onClick={() => onDeleteSupplementLog(log.id)}
+                    className="text-slate-400 hover:text-rose-600 transition-colors"
+                    aria-label="보충제 기록 삭제"
+                  >
+                    <TrashIcon className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
+// --- src/App.jsx ---
+const STORAGE_KEY = 'fit_and_save_v5';
+
+function getCurrentTimeLabel() {
+  return new Date().toLocaleTimeString('ko-KR', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  });
+}
+
+function loadSavedState() {
+  try {
+    const rawV5 = localStorage.getItem(STORAGE_KEY);
+    if (rawV5) return JSON.parse(rawV5);
+
+    const rawV4 = localStorage.getItem('campus_fit_save_v4');
+    if (rawV4) {
+      const oldData = JSON.parse(rawV4);
+      return {
+        goals: oldData.goals,
+        bodyStats: oldData.bodyStats,
+        activeGoalType: oldData.activeGoalType,
+        meals: oldData.meals,
+        customFavorites: oldData.customFavorites,
+        supplements: [...SUPPLEMENTS_CONFIG, ...(oldData.customSupplements || [])],
+        supplementLogs: oldData.supplementLogs,
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function App() {
+  const saved = useMemo(() => loadSavedState(), []);
+
+  const [goals, setGoals] = useState(() => saved?.goals || DEFAULT_GOALS);
+  const [bodyStats, setBodyStats] = useState(() => saved?.bodyStats || DEFAULT_BODY_STATS);
+  const [activeGoalType, setActiveGoalType] = useState(() => saved?.activeGoalType || 'lean-mass');
+  const [meals, setMeals] = useState(() => saved?.meals || INITIAL_MEALS);
+  const [customFavorites, setCustomFavorites] = useState(() => saved?.customFavorites || []);
+  const [supplements, setSupplements] = useState(
+    () => saved?.supplements || SUPPLEMENTS_CONFIG
+  );
+  const [supplementLogs, setSupplementLogs] = useState(
+    () => saved?.supplementLogs || INITIAL_SUPPLEMENT_LOGS
+  );
+
+  const [isGoalModalOpen, setIsGoalModalOpen] = useState(false);
+  const [caffeineWarning, setCaffeineWarning] = useState({ open: false, lastLogId: null });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        STORAGE_KEY,
+        JSON.stringify({
+          goals,
+          bodyStats,
+          activeGoalType,
+          meals,
+          customFavorites,
+          supplements,
+          supplementLogs,
+        })
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [goals, bodyStats, activeGoalType, meals, customFavorites, supplements, supplementLogs]);
+
+  // Meal totals
+  const mealTotals = useMemo(() => {
+    return meals.reduce(
+      (acc, m) => ({
+        calories: acc.calories + (Number(m.calories) || 0),
+        carbs: acc.carbs + (Number(m.carbs) || 0),
+        protein: acc.protein + (Number(m.protein) || 0),
+        fat: acc.fat + (Number(m.fat) || 0),
+        price: acc.price + (Number(m.price) || 0),
+        count: acc.count + 1,
+      }),
+      { calories: 0, carbs: 0, protein: 0, fat: 0, price: 0, count: 0 }
+    );
+  }, [meals]);
+
+  // Supplement totals
+  const supplementTotals = useMemo(() => {
+    return supplementLogs.reduce((acc, log) => {
+      acc[log.key] = (acc[log.key] || 0) + (Number(log.amount) || 0);
+      return acc;
+    }, {});
+  }, [supplementLogs]);
+
+  // Best protein value meal highlight
+  const bestValueMeal = useMemo(() => {
+    const priced = meals.filter((m) => Number(m.price) > 0);
+    if (priced.length === 0) return null;
+    return priced.reduce((best, cur) => {
+      const bestPv = calculateProteinValue(best.protein, best.price).per1000Won;
+      const curPv = calculateProteinValue(cur.protein, cur.price).per1000Won;
+      return curPv > bestPv ? cur : best;
+    });
+  }, [meals]);
+
+  const handleApplyRecommendation = (rec) => {
+    setActiveGoalType(rec.id);
+    setGoals({
+      calories: rec.calories,
+      carbs: rec.carbs,
+      protein: rec.protein,
+      fat: rec.fat,
+    });
+  };
+
+  const handleAddMeal = (mealData) => {
+    const newMeal = {
+      id: `meal-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      ...mealData,
+      addedAt: getCurrentTimeLabel(),
+    };
+    setMeals((prev) => [newMeal, ...prev]);
+  };
+
+  const handleDeleteMeal = (id) => {
+    setMeals((prev) => prev.filter((m) => m.id !== id));
+  };
+
+  const handleAddFavorite = (favItem) => {
+    setCustomFavorites((prev) => [favItem, ...prev]);
+  };
+
+  const handleDeleteFavorite = (id) => {
+    setCustomFavorites((prev) => prev.filter((item) => item.id !== id));
+  };
+
+  const handleAddSupplement = (config, amount, label) => {
+    const numAmount = Number(amount) || 0;
+    if (numAmount <= 0) return;
+
+    const newLog = {
+      id: `supp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      key: config.key,
+      name: config.name,
+      label,
+      amount: numAmount,
+      unit: config.unit,
+      addedAt: getCurrentTimeLabel(),
+    };
+
+    const prevCaffeine = supplementTotals.caffeine || 0;
+    const nextCaffeine = config.key === 'caffeine' ? prevCaffeine + numAmount : prevCaffeine;
+
+    setSupplementLogs((prev) => [newLog, ...prev]);
+
+    if (config.key === 'caffeine' && nextCaffeine > 400) {
+      setCaffeineWarning({ open: true, lastLogId: newLog.id });
+    }
+  };
+
+  const handleDeleteSupplementLog = (id) => {
+    setSupplementLogs((prev) => prev.filter((item) => item.id !== id));
+  };
+
+  const handleAddSupplementItem = (newConfig) => {
+    setSupplements((prev) => {
+      if (prev.some((item) => item.key === newConfig.key)) return prev;
+      return [...prev, newConfig];
+    });
+  };
+
+  const handleDeleteSupplementItem = (key) => {
+    setSupplements((prev) => prev.filter((item) => item.key !== key));
+    setSupplementLogs((prev) => prev.filter((log) => log.key !== key));
+  };
+
+  const handleUndoCaffeine = () => {
+    if (caffeineWarning.lastLogId) {
+      handleDeleteSupplementLog(caffeineWarning.lastLogId);
+    }
+    setCaffeineWarning({ open: false, lastLogId: null });
+  };
+
+  const handleResetSample = () => {
+    setGoals(DEFAULT_GOALS);
+    setBodyStats(DEFAULT_BODY_STATS);
+    setActiveGoalType('lean-mass');
+    setMeals(INITIAL_MEALS);
+    setCustomFavorites([]);
+    setSupplements(SUPPLEMENTS_CONFIG);
+    setSupplementLogs(INITIAL_SUPPLEMENT_LOGS);
+  };
+
+  const handleClearAll = () => {
+    setMeals([]);
+    setSupplementLogs([]);
+  };
+
+  return (
+    <div className="min-h-screen bg-slate-100/80 text-slate-900">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+        <DashboardHeader
+          goals={goals}
+          bodyStats={bodyStats}
+          activeGoalType={activeGoalType}
+          totals={mealTotals}
+          onChangeBodyStats={setBodyStats}
+          onApplyRecommendation={handleApplyRecommendation}
+          onOpenGoalModal={() => setIsGoalModalOpen(true)}
+          onResetSample={handleResetSample}
+          onClearAll={handleClearAll}
+        />
+
+        {/* Best Protein Value Banner */}
+        {bestValueMeal && (
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-5 py-3 rounded-2xl bg-gradient-to-r from-emerald-600 to-teal-600 text-white shadow-sm text-xs">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="px-2 py-0.5 rounded-full bg-white/20 font-extrabold">
+                오늘의 가성비 MVP
+              </span>
+              <span className="font-extrabold text-sm">{bestValueMeal.name}</span>
+              <span className="text-emerald-100 tabular-nums">
+                (1,000원당 단백질{' '}
+                {calculateProteinValue(bestValueMeal.protein, bestValueMeal.price).per1000Won.toFixed(1)}
+                g ·{' '}
+                {calculateProteinValue(bestValueMeal.protein, bestValueMeal.price).grade}등급)
+              </span>
+            </div>
+            <span className="text-emerald-100 font-medium">
+              오늘 식비 ₩{mealTotals.price.toLocaleString()}으로 단백질 {Math.round(mealTotals.protein * 10) / 10}g 확보!
+            </span>
+          </div>
+        )}
+
+        {/* Main 2-Column Workspace */}
+        <main className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          <div className="lg:col-span-7">
+            <MealManager
+              meals={meals}
+              customFavorites={customFavorites}
+              onAddMeal={handleAddMeal}
+              onDeleteMeal={handleDeleteMeal}
+              onAddFavorite={handleAddFavorite}
+              onDeleteFavorite={handleDeleteFavorite}
+            />
+          </div>
+
+          <div className="lg:col-span-5">
+            <SupplementDashboard
+              supplements={supplements}
+              supplementTotals={supplementTotals}
+              supplementLogs={supplementLogs}
+              onAddSupplement={handleAddSupplement}
+              onDeleteSupplementLog={handleDeleteSupplementLog}
+              onAddSupplementItem={handleAddSupplementItem}
+              onDeleteSupplementItem={handleDeleteSupplementItem}
+            />
+          </div>
+        </main>
+
+        <footer className="text-center text-xs text-slate-400 py-4">
+          Fit &amp; Save · 맞춤형 식단 · 가성비 단백질 · 보충제 대시보드
+        </footer>
+      </div>
+
+      {/* Modals */}
+      <GoalSettingsModal
+        isOpen={isGoalModalOpen}
+        onClose={() => setIsGoalModalOpen(false)}
+        goals={goals}
+        bodyStats={bodyStats}
+        onSave={(nextGoals) => {
+          setActiveGoalType('custom');
+          setGoals(nextGoals);
+        }}
+      />
+
+      <CaffeineWarningModal
+        isOpen={caffeineWarning.open}
+        currentMg={Math.round((supplementTotals.caffeine || 0) * 10) / 10}
+        onClose={() => setCaffeineWarning({ open: false, lastLogId: null })}
+        onUndoLast={handleUndoCaffeine}
+      />
+    </div>
+  );
+}
+
+
+      ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+    </script>
+  </body>
+</html>
